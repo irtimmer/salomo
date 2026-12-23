@@ -9,7 +9,7 @@ use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use salomo_llm::{
     ChatCompletion, ChatModel, Choice, CompletionOptions, Delta, LlmProvider, Message,
-    ResponseFormat, Tool,
+    ResponseFormat, Tool, Usage,
 };
 use serde_json::Value;
 
@@ -50,6 +50,9 @@ pub struct Response<'m, T = String> {
     pub messages: &'m [Message],
     /// The content of the final reply, parsed into the output type.
     pub output: T,
+    /// The tokens used by all replies of the run together; `None` if the
+    /// provider did not report any.
+    pub usage: Option<Usage>,
 }
 
 /// Progress of [`Agent::invoke_streaming`].
@@ -189,7 +192,7 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
             len: start,
         };
         let events = Events(on_event.map(Mutex::new));
-        let output = self.run(guard.messages(), ctx, &events).await?;
+        let (output, usage) = self.run(guard.messages(), ctx, &events).await?;
 
         for middleware in self.middlewares.iter().rev() {
             let result = middleware
@@ -201,10 +204,17 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
         Ok(Response {
             messages: &guard.commit()[start..],
             output,
+            usage,
         })
     }
 
-    async fn run(&self, messages: &mut Vec<Message>, ctx: &C, events: &Events<'_>) -> Result<O> {
+    async fn run(
+        &self,
+        messages: &mut Vec<Message>,
+        ctx: &C,
+        events: &Events<'_>,
+    ) -> Result<(O, Option<Usage>)> {
+        let mut usage: Option<Usage> = None;
         for _ in 0..self.max_iterations {
             let request = ModelRequest {
                 messages,
@@ -219,7 +229,11 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
                 changed: Mutex::default(),
             };
             let next = ModelNext::new(&self.middlewares, &call);
-            let choice = first_choice(next.run(request, ctx).await?)?;
+            let mut completion = next.run(request, ctx).await?;
+            if let Some(reply_usage) = completion.usage.take() {
+                *usage.get_or_insert_default() += reply_usage;
+            }
+            let choice = first_choice(completion)?;
             let changed = call.changed.into_inner();
             let mut changed = changed.unwrap_or_else(PoisonError::into_inner);
 
@@ -234,10 +248,11 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
             let calls = reply.tool_calls.as_deref().unwrap_or_default();
             if calls.is_empty() {
                 let content = reply.content.as_deref().unwrap_or_default();
-                return O::parse(content).map_err(|source| Error::InvalidOutput {
+                let output = O::parse(content).map_err(|source| Error::InvalidOutput {
                     content: content.to_owned(),
                     source,
-                });
+                })?;
+                return Ok((output, usage));
             }
 
             // The calls were made against the request as changed by the middlewares

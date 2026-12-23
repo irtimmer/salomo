@@ -5,7 +5,7 @@ use serde_json::Value;
 use crate::Result;
 use crate::decision::{DecisionRequest, DecisionResponse, Question};
 use crate::messages::{
-    ChatCompletion, ChatCompletionRequest, Message, ResponseFormat, Tool, ToolChoice,
+    ChatCompletion, ChatCompletionRequest, Message, ResponseFormat, StreamOptions, Tool, ToolChoice,
 };
 use crate::provider::{ChunkStream, DecisionProvider, LlmProvider};
 
@@ -61,6 +61,8 @@ impl<P: LlmProvider> ChatModel<P> {
     ) -> ChatCompletionRequest {
         ChatCompletionRequest {
             stream,
+            // Without it servers leave the usage out of the stream
+            stream_options: stream.then(StreamOptions::default),
             // some servers reject an empty tools list
             tools: (!options.tools.is_empty()).then(|| options.tools.to_vec()),
             tool_choice: options.tool_choice.cloned(),

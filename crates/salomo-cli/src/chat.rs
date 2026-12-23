@@ -6,7 +6,7 @@ use rustyline::error::ReadlineError;
 use salomo_core::{Agent, Output};
 use salomo_llm::{LlmProvider, Message};
 
-use crate::render::{Renderer, StreamPrinter};
+use crate::render::{Renderer, StreamPrinter, render_usage};
 
 /// Chats with `agent` until the user types `/exit` or `/quit`, or ends the
 /// input with Ctrl-D or Ctrl-C.
@@ -48,12 +48,16 @@ where
             agent
                 .invoke_streaming(messages, ctx, |event| printer.on_event(event))
                 .await
-                .map(|_| ())
+                .map(|response| response.usage)
         };
 
-        if let Err(e) = result {
-            messages.pop();
-            print_error(&e);
+        match result {
+            Ok(Some(usage)) => print!("{}", render_usage(&usage)),
+            Ok(None) => {}
+            Err(e) => {
+                messages.pop();
+                print_error(&e);
+            }
         }
     }
 }

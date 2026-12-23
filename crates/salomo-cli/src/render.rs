@@ -5,7 +5,7 @@ use std::time::Duration;
 use console::{measure_text_width, style};
 use indicatif::{ProgressBar, ProgressStyle};
 use salomo_core::Event;
-use salomo_llm::{Choice, Message, Role, TokenLogprob};
+use salomo_llm::{Choice, Message, Role, TokenLogprob, Usage};
 use termimad::crossterm::style::Attribute;
 use termimad::{FmtText, MadSkin};
 
@@ -82,6 +82,25 @@ impl Renderer {
     pub fn print_message(&self, message: &Message) {
         print!("{}", self.render_message(message));
     }
+}
+
+/// Renders the token usage as a dimmed line, ending in a newline.
+pub fn render_usage(usage: &Usage) -> String {
+    let prompt = usage.prompt_tokens_details.as_ref();
+    let cached = prompt.map_or(0, |details| details.cached_tokens);
+    let completion = usage.completion_tokens_details.as_ref();
+    let reasoning = completion.map_or(0, |details| details.reasoning_tokens);
+
+    let mut line = format!(
+        "tokens: {} total ({} input, {cached} cached, {} completion",
+        usage.total_tokens,
+        usage.prompt_tokens.saturating_sub(cached),
+        usage.completion_tokens,
+    );
+    if reasoning > 0 {
+        line += &format!(", {reasoning} reasoning");
+    }
+    format!("{}\n", style(line + ")").dim())
 }
 
 /// Colors the parts of `content` by the probability of the tokens they are

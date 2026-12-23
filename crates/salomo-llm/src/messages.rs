@@ -1,5 +1,7 @@
 //! OpenAI-compatible chat completion messages.
 
+use std::ops::AddAssign;
+
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
@@ -220,7 +222,7 @@ pub struct CompletionTokensDetails {
     pub reasoning_tokens: u64,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct Usage {
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
@@ -229,6 +231,24 @@ pub struct Usage {
     pub prompt_tokens_details: Option<PromptTokensDetails>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub completion_tokens_details: Option<CompletionTokensDetails>,
+}
+
+/// Adds up the usage of several requests. Details stay `None` only if neither
+/// has them.
+impl AddAssign for Usage {
+    fn add_assign(&mut self, other: Self) {
+        self.prompt_tokens += other.prompt_tokens;
+        self.completion_tokens += other.completion_tokens;
+        self.total_tokens += other.total_tokens;
+        if let Some(other) = other.prompt_tokens_details {
+            let details = self.prompt_tokens_details.get_or_insert_default();
+            details.cached_tokens += other.cached_tokens;
+        }
+        if let Some(other) = other.completion_tokens_details {
+            let details = self.completion_tokens_details.get_or_insert_default();
+            details.reasoning_tokens += other.reasoning_tokens;
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
