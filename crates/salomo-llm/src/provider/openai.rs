@@ -1,0 +1,84 @@
+use std::env;
+use std::time::Duration;
+
+use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+
+use super::LlmProvider;
+use crate::messages::{ChatCompletion, ChatCompletionRequest};
+use crate::{DEFAULT_TIMEOUT, Error, Result};
+
+const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
+
+/// Provider for the OpenAI chat completions API, or any compatible server.
+#[derive(Debug, Clone)]
+pub struct OpenAIProvider {
+    client: reqwest::Client,
+    completions_url: String,
+}
+
+impl OpenAIProvider {
+    /// Creates a provider.
+    ///
+    /// `base_url` falls back to `OPENAI_BASE_URL`, then to the OpenAI API.
+    /// `api_key` falls back to `OPENAI_API_KEY` only when `None`; pass
+    /// `Some("")` to send no `Authorization` header. A `timeout` of `None`
+    /// disables the request timeout.
+    pub fn new(
+        base_url: Option<&str>,
+        api_key: Option<&str>,
+        timeout: Option<Duration>,
+    ) -> Result<Self> {
+        let base_url = non_empty(base_url.map(str::to_owned))
+            .or_else(|| non_empty(env::var("OPENAI_BASE_URL").ok()))
+            .unwrap_or_else(|| DEFAULT_BASE_URL.to_owned());
+        let api_key = match api_key {
+            Some(key) => Some(key.to_owned()),
+            None => env::var("OPENAI_API_KEY").ok(),
+        };
+
+        let mut headers = HeaderMap::new();
+        if let Some(key) = non_empty(api_key) {
+            let mut value = HeaderValue::from_str(&format!("Bearer {key}"))
+                .map_err(|_| Error::InvalidApiKey)?;
+            value.set_sensitive(true);
+            headers.insert(AUTHORIZATION, value);
+        }
+
+        let mut builder = reqwest::Client::builder().default_headers(headers);
+        if let Some(timeout) = timeout {
+            builder = builder.timeout(timeout);
+        }
+
+        Ok(Self {
+            client: builder.build()?,
+            completions_url: format!("{}/chat/completions", base_url.trim_end_matches('/')),
+        })
+    }
+
+    /// Creates a provider configured from the environment with the default timeout.
+    pub fn from_env() -> Result<Self> {
+        Self::new(None, None, Some(DEFAULT_TIMEOUT))
+    }
+}
+
+impl LlmProvider for OpenAIProvider {
+    async fn completion(&self, request: &ChatCompletionRequest) -> Result<ChatCompletion> {
+        if request.stream {
+            return Err(Error::StreamingNotSupported);
+        }
+
+        let response = self
+            .client
+            .post(&self.completions_url)
+            .json(request)
+            .send()
+            .await?
+            .error_for_status()?;
+        let body = response.bytes().await?;
+        Ok(serde_json::from_slice(&body)?)
+    }
+}
+
+pub(crate) fn non_empty(value: Option<String>) -> Option<String> {
+    value.filter(|v| !v.is_empty())
+}

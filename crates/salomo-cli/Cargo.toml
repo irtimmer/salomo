@@ -1,0 +1,21 @@
+[package]
+name = "salomo-cli"
+description = "Simple chat client for salomo"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "salomo"
+path = "src/main.rs"
+
+[dependencies]
+salomo-llm = { path = "../salomo-llm" }
+clap = { version = "4", features = ["derive"] }
+console = "0.16"
+dotenvy = "0.15"
+indicatif = "0.18"
+rustyline = "19"
+termimad = "0.35"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
