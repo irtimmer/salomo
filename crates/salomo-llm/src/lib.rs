@@ -10,7 +10,7 @@ use std::time::Duration;
 
 pub use messages::*;
 pub use model::{ChatModel, CompletionOptions};
-pub use provider::{ChunkStream, LlamaCppProvider, LlmProvider, OpenAIProvider};
+pub use provider::{ChunkStream, GeminiProvider, LlamaCppProvider, LlmProvider, OpenAIProvider};
 
 /// Default request timeout of the providers.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
@@ -27,6 +27,9 @@ pub enum Error {
     Http(#[from] reqwest::Error),
     #[error("invalid response: {0}")]
     Json(#[from] serde_json::Error),
+    /// An error reported by the API itself.
+    #[error("{0}")]
+    Api(String),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;

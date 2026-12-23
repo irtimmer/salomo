@@ -7,7 +7,9 @@ use indicatif::{ProgressBar, ProgressStyle};
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
 use salomo_core::{Agent, Event, ToolSet};
-use salomo_llm::{ChatModel, LlamaCppProvider, LlmProvider, Message, OpenAIProvider, Role};
+use salomo_llm::{
+    ChatModel, GeminiProvider, LlamaCppProvider, LlmProvider, Message, OpenAIProvider, Role,
+};
 use termimad::crossterm::style::Attribute;
 use termimad::{FmtText, MadSkin};
 
@@ -15,11 +17,13 @@ use termimad::{FmtText, MadSkin};
 enum Provider {
     OpenAI,
     LlamaCpp,
+    Gemini,
 }
 
 const PROVIDERS: &[(&str, Provider)] = &[
     ("openai", Provider::OpenAI),
     ("llamacpp", Provider::LlamaCpp),
+    ("gemini", Provider::Gemini),
 ];
 
 fn parse_model(value: &str) -> Result<(Provider, String), String> {
@@ -224,6 +228,10 @@ async fn main() -> ExitCode {
             Err(e) => Err(e.into()),
         },
         Provider::LlamaCpp => match LlamaCppProvider::from_env() {
+            Ok(provider) => chat(provider, model, system).await,
+            Err(e) => Err(e.into()),
+        },
+        Provider::Gemini => match GeminiProvider::from_env() {
             Ok(provider) => chat(provider, model, system).await,
             Err(e) => Err(e.into()),
         },

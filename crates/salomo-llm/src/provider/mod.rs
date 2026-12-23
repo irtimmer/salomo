@@ -1,11 +1,13 @@
 //! LLM providers.
 
+mod gemini;
 mod llamacpp;
 mod openai;
 
 use std::future::Future;
 
 use futures::stream::BoxStream;
+pub use gemini::GeminiProvider;
 pub use llamacpp::LlamaCppProvider;
 pub use openai::OpenAIProvider;
 
