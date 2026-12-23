@@ -9,10 +9,13 @@ use salomo_llm::{Choice, Message, Role, TokenLogprob, Tool, Usage};
 use termimad::crossterm::style::Attribute;
 use termimad::{FmtText, MadSkin};
 
-/// Renders messages for the terminal.
+/// Renders messages for the terminal, by default without their reasoning, tool
+/// calls and tool results.
 pub struct Renderer {
     skin: MadSkin,
     reasoning_skin: MadSkin,
+    show_reasoning: bool,
+    show_tools: bool,
 }
 
 impl Default for Renderer {
@@ -29,12 +32,27 @@ impl Default for Renderer {
         Self {
             skin: MadSkin::default(),
             reasoning_skin,
+            show_reasoning: false,
+            show_tools: false,
         }
     }
 }
 
 impl Renderer {
-    /// Renders a message for the terminal, ending in a newline.
+    /// Whether to show the reasoning of the model.
+    pub fn show_reasoning(mut self, show: bool) -> Self {
+        self.show_reasoning = show;
+        self
+    }
+
+    /// Whether to show the tool calls and their results.
+    pub fn show_tools(mut self, show: bool) -> Self {
+        self.show_tools = show;
+        self
+    }
+
+    /// Renders a message for the terminal, ending in a newline; empty if
+    /// nothing of it is shown.
     pub fn render_message(&self, message: &Message) -> String {
         self.render(message, &[])
     }
@@ -49,6 +67,9 @@ impl Renderer {
 
     fn render(&self, message: &Message, tokens: &[TokenLogprob]) -> String {
         if message.role == Role::Tool {
+            if !self.show_tools {
+                return String::new();
+            }
             let content = message.content.as_deref().unwrap_or_default();
             return format!("{}\n", style(format!("  ↳ {content}")).dim());
         }
@@ -58,7 +79,7 @@ impl Renderer {
         if let Some(reasoning) = message
             .reasoning_content
             .as_deref()
-            .filter(|r| !r.is_empty())
+            .filter(|r| self.show_reasoning && !r.is_empty())
         {
             out += &FmtText::from(&self.reasoning_skin, reasoning, Some(width)).to_string();
         }
@@ -69,7 +90,8 @@ impl Renderer {
                 None => FmtText::from(&self.skin, content, Some(width)).to_string(),
             };
         }
-        for call in message.tool_calls.iter().flatten() {
+        let calls = message.tool_calls.iter().flatten();
+        for call in calls.filter(|_| self.show_tools) {
             out += &format!(
                 "{}({})\n",
                 style(format!("⚙ {}", call.function.name)).yellow(),
@@ -233,8 +255,11 @@ impl<'r> StreamPrinter<'r> {
     pub fn on_event(&self, event: Event<'_>) {
         match event {
             Event::Delta { partial, .. } => {
-                // Only the last lines that fit on the screen
                 let rendered = self.renderer.render_choice(partial);
+                if rendered.is_empty() {
+                    return self.thinking();
+                }
+                // Only the last lines that fit on the screen
                 let height = termimad::terminal_size().1.saturating_sub(1).max(1) as usize;
                 let lines: Vec<_> = rendered.lines().collect();
                 let visible = lines[lines.len().saturating_sub(height)..].join("\n");

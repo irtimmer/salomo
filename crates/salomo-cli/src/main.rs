@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use clap::Parser;
-use salomo_cli::{McpConfig, ModelSpec, chat, print_error};
+use salomo_cli::{McpConfig, ModelSpec, Renderer, chat, print_error};
 use salomo_core::Agent;
 use salomo_llm::{Message, MixtureModel};
 use salomo_middleware::CodeMode;
@@ -31,6 +31,14 @@ struct Args {
     /// show tokens colored by their probability
     #[arg(long)]
     logprobs: bool,
+
+    /// show the reasoning of the model
+    #[arg(long)]
+    show_reasoning: bool,
+
+    /// show the tool calls and their results
+    #[arg(long)]
+    show_tools: bool,
 
     /// MCP server configuration [default: mcp.json, if it exists]
     #[arg(long, value_name = "FILE")]
@@ -81,7 +89,10 @@ async fn run(args: Args) -> Result<(), BoxError> {
     }
 
     let mut messages: Vec<_> = args.system.map(Message::system).into_iter().collect();
-    let result = chat(&agent, &(), &mut messages).await;
+    let renderer = Renderer::default()
+        .show_reasoning(args.show_reasoning)
+        .show_tools(args.show_tools);
+    let result = chat(&agent, &(), &mut messages, &renderer).await;
     agent.close().await;
     Ok(result?)
 }

@@ -18,6 +18,7 @@ pub async fn chat<P, C, O>(
     agent: &Agent<P, C, O>,
     ctx: &C,
     messages: &mut Vec<Message>,
+    renderer: &Renderer,
 ) -> Result<(), ReadlineError>
 where
     P: LlmProvider,
@@ -46,28 +47,28 @@ where
         }
 
         messages.push(Message::user(text));
-        if let Err(e) = ask(agent, ctx, messages).await {
+        if let Err(e) = ask(agent, ctx, messages, renderer).await {
             messages.pop();
             print_error(&e);
         }
     }
 }
 
-/// Runs `agent` once on `messages`, printing its replies as they come in, the
-/// tool results and the token usage. Returns the output of the run.
+/// Runs `agent` once on `messages`, printing what `renderer` shows of its
+/// replies and tool results as they come in, and the token usage. Returns the output of the run.
 pub async fn ask<P, C, O>(
     agent: &Agent<P, C, O>,
     ctx: &C,
     messages: &mut Vec<Message>,
+    renderer: &Renderer,
 ) -> salomo_core::Result<O>
 where
     P: LlmProvider,
     C: Sync,
     O: Output,
 {
-    let renderer = Renderer::default();
     let response = {
-        let printer = StreamPrinter::new(&renderer);
+        let printer = StreamPrinter::new(renderer);
         agent
             .invoke_streaming(messages, ctx, |event| printer.on_event(event))
             .await?
