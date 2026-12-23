@@ -6,6 +6,7 @@ use console::style;
 use indicatif::ProgressBar;
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
+use salomo_core::{Agent, ToolSet};
 use salomo_llm::{ChatModel, LlamaCppProvider, LlmProvider, Message, OpenAIProvider, Role};
 use termimad::MadSkin;
 use termimad::crossterm::style::Attribute;
@@ -52,23 +53,76 @@ struct Args {
     system: Option<String>,
 }
 
+struct Printer {
+    skin: MadSkin,
+    reasoning_skin: MadSkin,
+}
+
+impl Printer {
+    fn new() -> Self {
+        let mut reasoning_skin = MadSkin::default();
+        reasoning_skin
+            .paragraph
+            .compound_style
+            .add_attr(Attribute::Dim);
+        reasoning_skin
+            .paragraph
+            .compound_style
+            .add_attr(Attribute::Italic);
+        Self {
+            skin: MadSkin::default(),
+            reasoning_skin,
+        }
+    }
+
+    fn print_message(&self, message: &Message) {
+        if message.role == Role::Tool {
+            let content = message.content.as_deref().unwrap_or_default();
+            println!("{}", style(format!("  ↳ {content}")).dim());
+            return;
+        }
+
+        if let Some(reasoning) = message
+            .reasoning_content
+            .as_deref()
+            .filter(|r| !r.is_empty())
+        {
+            self.reasoning_skin.print_text(reasoning);
+        }
+        if let Some(content) = message.content.as_deref().filter(|c| !c.is_empty()) {
+            println!("{}", style("Assistant").bold().blue());
+            self.skin.print_text(content);
+        }
+        for call in message.tool_calls.iter().flatten() {
+            println!(
+                "{}({})",
+                style(format!("⚙ {}", call.function.name)).yellow(),
+                style(&call.function.arguments).dim()
+            );
+        }
+    }
+}
+
+type BoxError = Box<dyn std::error::Error>;
+
 async fn chat(
     provider: impl LlmProvider,
     model_name: String,
     system: Option<String>,
-) -> rustyline::Result<()> {
-    let model = ChatModel::new(provider, model_name);
+) -> Result<(), BoxError> {
+    let toolsets: Vec<Box<dyn ToolSet>> = Vec::new();
+    let agent = Agent::new(ChatModel::new(provider, model_name), toolsets).await?;
+    let result = chat_loop(&agent, system).await;
+    agent.close().await;
+    result
+}
+
+async fn chat_loop(
+    agent: &Agent<impl LlmProvider>,
+    system: Option<String>,
+) -> Result<(), BoxError> {
     let mut editor = DefaultEditor::new()?;
-    let skin = MadSkin::default();
-    let mut reasoning_skin = MadSkin::default();
-    reasoning_skin
-        .paragraph
-        .compound_style
-        .add_attr(Attribute::Dim);
-    reasoning_skin
-        .paragraph
-        .compound_style
-        .add_attr(Attribute::Italic);
+    let printer = Printer::new();
 
     let mut messages = Vec::new();
     if let Some(system) = system {
@@ -82,7 +136,7 @@ async fn chat(
                 println!();
                 break;
             }
-            Err(e) => return Err(e),
+            Err(e) => return Err(e.into()),
         };
         if matches!(text.trim(), "/exit" | "/quit") {
             break;
@@ -94,35 +148,20 @@ async fn chat(
         messages.push(Message::user(text));
         let spinner = ProgressBar::new_spinner().with_message("Thinking...");
         spinner.enable_steady_tick(Duration::from_millis(100));
-        let result = model.completion(&messages, &[], None, None).await;
+        let result = agent.invoke(&mut messages, &()).await;
         spinner.finish_and_clear();
 
-        let reply = match result {
-            Ok(response) => response.choices.into_iter().next().map(|c| c.message),
+        match result {
+            Ok(new_messages) => {
+                for message in new_messages {
+                    printer.print_message(message);
+                }
+            }
             Err(e) => {
                 messages.pop();
                 eprintln!("{} {e}", style("Error:").bold().red());
-                continue;
             }
-        };
-        let Some(reply) = reply else {
-            messages.pop();
-            eprintln!("{} response has no choices", style("Error:").bold().red());
-            continue;
-        };
-
-        messages.push(Message {
-            role: Role::Assistant,
-            content: reply.content.clone(),
-            reasoning_content: None,
-            tool_calls: None,
-            tool_call_id: None,
-        });
-        if let Some(reasoning) = &reply.reasoning_content {
-            reasoning_skin.print_text(reasoning);
         }
-        println!("{}", style("Assistant").bold().blue());
-        skin.print_text(reply.content.as_deref().unwrap_or_default());
     }
     Ok(())
 }
@@ -135,16 +174,12 @@ async fn main() -> ExitCode {
 
     let result = match provider {
         Provider::OpenAI => match OpenAIProvider::from_env() {
-            Ok(provider) => chat(provider, model, system)
-                .await
-                .map_err(|e| e.to_string()),
-            Err(e) => Err(e.to_string()),
+            Ok(provider) => chat(provider, model, system).await,
+            Err(e) => Err(e.into()),
         },
         Provider::LlamaCpp => match LlamaCppProvider::from_env() {
-            Ok(provider) => chat(provider, model, system)
-                .await
-                .map_err(|e| e.to_string()),
-            Err(e) => Err(e.to_string()),
+            Ok(provider) => chat(provider, model, system).await,
+            Err(e) => Err(e.into()),
         },
     };
 

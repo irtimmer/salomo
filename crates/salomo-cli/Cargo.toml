@@ -11,6 +11,7 @@ name = "salomo"
 path = "src/main.rs"
 
 [dependencies]
+salomo-core = { path = "../salomo-core" }
 salomo-llm = { path = "../salomo-llm" }
 clap = { version = "4", features = ["derive"] }
 console = "0.16"
