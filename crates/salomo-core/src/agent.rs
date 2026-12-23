@@ -76,6 +76,7 @@ const DEFAULT_MAX_ITERATIONS: usize = 20;
 /// An agent answering with `O`: plain text by default, see [`Agent::with_output`].
 pub struct Agent<P: LlmProvider, C: Sync = (), O = String> {
     model: ChatModel<P>,
+    system_prompt: Option<Message>,
     toolsets: Vec<Box<dyn ToolSet<C>>>,
     tools: Vec<Tool>,
     routes: HashMap<String, usize>,
@@ -94,6 +95,7 @@ impl<P: LlmProvider, C: Sync> Agent<P, C> {
         match collect_tools(&toolsets).await {
             Ok((tools, routes)) => Ok(Self {
                 model,
+                system_prompt: None,
                 toolsets,
                 tools,
                 routes,
@@ -116,6 +118,7 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
     pub fn with_output<T: Output>(self) -> Agent<P, C, T> {
         Agent {
             model: self.model,
+            system_prompt: self.system_prompt,
             toolsets: self.toolsets,
             tools: self.tools,
             routes: self.routes,
@@ -125,6 +128,16 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
             logprobs: self.logprobs,
             output: PhantomData,
         }
+    }
+
+    /// Sends `prompt` as a system message ahead of the conversation.
+    ///
+    /// It is part of every model call, but never of the `messages` passed to
+    /// [`invoke`](Self::invoke), nor seen by [`Middleware::before_agent`]. A
+    /// system message already in there is sent after it.
+    pub fn system_prompt(mut self, prompt: impl Into<String>) -> Self {
+        self.system_prompt = Some(Message::system(prompt));
+        self
     }
 
     pub fn max_iterations(mut self, max_iterations: usize) -> Self {
@@ -191,23 +204,17 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
             result.map_err(Error::Middleware)?;
         }
 
-        let start = messages.len();
-        let mut guard = Rollback {
-            messages: Some(messages),
-            len: start,
-        };
+        let mut guard = RunMessages::new(messages, self.system_prompt.clone());
         let events = Events(on_event.map(Mutex::new));
-        let (output, usage) = self.run(guard.messages(), ctx, &events).await?;
+        let (output, usage) = self.run(guard.all(), ctx, &events).await?;
 
         for middleware in self.middlewares.iter().rev() {
-            let result = middleware
-                .after_agent(&guard.messages()[start..], ctx)
-                .await;
+            let result = middleware.after_agent(guard.added(), ctx).await;
             result.map_err(Error::Middleware)?;
         }
 
         Ok(Response {
-            messages: &guard.commit()[start..],
+            messages: guard.commit(),
             output,
             usage,
         })
@@ -443,26 +450,53 @@ fn first_choice(completion: ChatCompletion) -> Result<Choice> {
     choice.ok_or(Error::NoChoices)
 }
 
-/// Truncates the messages back to `len` when dropped, unless committed.
-struct Rollback<'m> {
+/// The messages during a run, headed by the system prompt.
+///
+/// Unless committed, dropping it restores the messages from before the run.
+struct RunMessages<'m> {
     messages: Option<&'m mut Vec<Message>>,
-    len: usize,
+    has_prompt: bool,
+    /// Where the messages added by the run start.
+    start: usize,
 }
 
-impl<'m> Rollback<'m> {
-    fn messages(&mut self) -> &mut Vec<Message> {
+impl<'m> RunMessages<'m> {
+    fn new(messages: &'m mut Vec<Message>, system_prompt: Option<Message>) -> Self {
+        let has_prompt = system_prompt.is_some();
+        messages.splice(..0, system_prompt);
+        Self {
+            start: messages.len(),
+            messages: Some(messages),
+            has_prompt,
+        }
+    }
+
+    fn all(&mut self) -> &mut Vec<Message> {
         self.messages.as_deref_mut().expect("not committed")
     }
 
-    fn commit(mut self) -> &'m mut Vec<Message> {
-        self.messages.take().expect("not committed")
+    fn added(&mut self) -> &[Message] {
+        let start = self.start;
+        &self.all()[start..]
+    }
+
+    /// Keeps the messages added by the run, and returns them.
+    fn commit(mut self) -> &'m [Message] {
+        let messages = self.messages.take().expect("not committed");
+        if self.has_prompt {
+            messages.remove(0);
+        }
+        &messages[self.start - usize::from(self.has_prompt)..]
     }
 }
 
-impl Drop for Rollback<'_> {
+impl Drop for RunMessages<'_> {
     fn drop(&mut self) {
         if let Some(messages) = self.messages.take() {
-            messages.truncate(self.len);
+            messages.truncate(self.start);
+            if self.has_prompt {
+                messages.remove(0);
+            }
         }
     }
 }
