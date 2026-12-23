@@ -145,6 +145,11 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
         self
     }
 
+    /// The tools of the toolsets, as offered to the model.
+    pub fn tools(&self) -> &[Tool] {
+        &self.tools
+    }
+
     /// Closes the toolsets, in reverse order.
     pub async fn close(mut self) {
         close_all(&mut self.toolsets).await;

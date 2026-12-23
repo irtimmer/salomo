@@ -6,10 +6,10 @@ use rustyline::error::ReadlineError;
 use salomo_core::{Agent, Output};
 use salomo_llm::{LlmProvider, Message};
 
-use crate::render::{Renderer, StreamPrinter, render_usage};
+use crate::render::{Renderer, StreamPrinter, render_tools, render_usage};
 
 /// Chats with `agent` until the user types `/exit` or `/quit`, or ends the
-/// input with Ctrl-D or Ctrl-C.
+/// input with Ctrl-D or Ctrl-C. `/tools` lists the tools of the agent.
 ///
 /// `messages` is the history to continue, e.g. a system message, and holds
 /// the whole conversation afterwards. Agent errors are shown and drop the
@@ -38,6 +38,10 @@ where
         };
         match text.trim() {
             "/exit" | "/quit" => return Ok(()),
+            "/tools" => {
+                print!("{}", render_tools(agent.tools()));
+                continue;
+            }
             "" => continue,
             _ => {}
         }

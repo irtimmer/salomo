@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use console::{measure_text_width, style};
+use console::{measure_text_width, style, truncate_str};
 use indicatif::{ProgressBar, ProgressStyle};
 use salomo_core::Event;
-use salomo_llm::{Choice, Message, Role, TokenLogprob, Usage};
+use salomo_llm::{Choice, Message, Role, TokenLogprob, Tool, Usage};
 use termimad::crossterm::style::Attribute;
 use termimad::{FmtText, MadSkin};
 
@@ -82,6 +82,39 @@ impl Renderer {
     pub fn print_message(&self, message: &Message) {
         print!("{}", self.render_message(message));
     }
+}
+
+/// Renders the tools with their parameters and the first line of their
+/// description, ending in a newline.
+pub fn render_tools(tools: &[Tool]) -> String {
+    if tools.is_empty() {
+        return format!("{}\n", style("No tools defined").dim());
+    }
+
+    let width = termimad::terminal_size().0 as usize;
+    let mut out = String::new();
+    for tool in tools {
+        let function = &tool.function;
+        let parameters = function.parameters.as_ref();
+        let properties = parameters.and_then(|p| p.get("properties")?.as_object());
+        let names: Vec<_> = properties
+            .into_iter()
+            .flatten()
+            .map(|(n, _)| &**n)
+            .collect();
+        out += &format!(
+            "{}({})\n",
+            style(&function.name).yellow(),
+            style(names.join(", ")).dim()
+        );
+
+        let description = function.description.as_deref().unwrap_or_default();
+        if let Some(line) = description.trim().lines().next() {
+            let line = format!("  {line}");
+            out += &format!("{}\n", style(truncate_str(&line, width, "…")).dim());
+        }
+    }
+    out
 }
 
 /// Renders the token usage as a dimmed line, ending in a newline.
