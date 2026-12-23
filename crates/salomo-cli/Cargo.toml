@@ -13,6 +13,7 @@ path = "src/main.rs"
 [dependencies]
 salomo-core = { path = "../salomo-core", features = ["mcp"] }
 salomo-llm = { path = "../salomo-llm" }
+salomo-middleware = { path = "../salomo-middleware", features = ["code-mode"] }
 clap = { version = "4", features = ["derive"] }
 console = "0.16"
 dotenvy = "0.15"

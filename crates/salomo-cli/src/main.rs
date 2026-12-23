@@ -5,6 +5,8 @@ use clap::Parser;
 use salomo_cli::{McpConfig, ModelSpec, chat, print_error};
 use salomo_core::Agent;
 use salomo_llm::{Message, MixtureModel};
+use salomo_middleware::CodeMode;
+use salomo_middleware::code_mode::{Pool, PoolConfig};
 
 /// Simple chat client
 #[derive(Debug, Parser)]
@@ -33,6 +35,19 @@ struct Args {
     /// MCP server configuration [default: mcp.json, if it exists]
     #[arg(long, value_name = "FILE")]
     mcp: Option<PathBuf>,
+
+    /// let the model call the tools by writing Python, run in a sandbox
+    #[arg(long)]
+    code_mode: bool,
+
+    /// the monty program, running the code of the model
+    #[arg(
+        long,
+        value_name = "PROGRAM",
+        default_value = "monty",
+        requires = "code_mode"
+    )]
+    monty: String,
 }
 
 const DEFAULT_MCP: &str = "mcp.json";
@@ -44,6 +59,13 @@ async fn run(args: Args) -> Result<(), BoxError> {
     for proposer in &args.moa {
         model = model.proposer(proposer.chat_model()?);
     }
+    let code_mode = if args.code_mode {
+        let pool = Pool::new(PoolConfig::subprocess(&args.monty)).await;
+        let pool = pool.map_err(|e| format!("code mode: {e}"))?;
+        Some(CodeMode::new(pool))
+    } else {
+        None
+    };
     let mcp = args
         .mcp
         .or_else(|| Path::new(DEFAULT_MCP).exists().then(|| DEFAULT_MCP.into()));
@@ -51,9 +73,12 @@ async fn run(args: Args) -> Result<(), BoxError> {
         Some(path) => McpConfig::load(path)?.connect().await?,
         None => Vec::new(),
     };
-    let agent = Agent::new(model.into(), toolsets)
+    let mut agent = Agent::new(model.into(), toolsets)
         .await?
         .logprobs(args.logprobs);
+    if let Some(code_mode) = code_mode {
+        agent = agent.with_middleware(code_mode);
+    }
 
     let mut messages: Vec<_> = args.system.map(Message::system).into_iter().collect();
     let result = chat(&agent, &(), &mut messages).await;
