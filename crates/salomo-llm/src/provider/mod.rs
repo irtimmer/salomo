@@ -19,7 +19,7 @@ use crate::messages::{ChatCompletion, ChatCompletionChunk, ChatCompletionRequest
 /// The chunks of a streamed completion.
 pub type ChunkStream = BoxStream<'static, Result<ChatCompletionChunk>>;
 
-pub trait LlmProvider {
+pub trait LlmProvider: Send + Sync {
     /// Requests a completion; `request.stream` must not be set.
     fn completion(
         &self,

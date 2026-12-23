@@ -2,15 +2,19 @@
 
 use std::collections::HashMap;
 use std::marker::PhantomData;
+use std::sync::{Mutex, PoisonError};
 
+use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use salomo_llm::{
-    ChatCompletion, ChatModel, CompletionOptions, Delta, LlmProvider, Message, ResponseFormat,
-    ToolCall,
+    ChatCompletion, ChatModel, CompletionOptions, Delta, LlmProvider, Message, ResponseFormat, Tool,
 };
 use serde_json::Value;
 
+use crate::middleware::{
+    Middleware, ModelEndpoint, ModelNext, ModelRequest, ToolCallRequest, ToolEndpoint, ToolNext,
+};
 use crate::output::Output;
 use crate::tools::{BoxError, ToolSet};
 
@@ -24,6 +28,8 @@ pub enum Error {
     DuplicateTool(String),
     #[error("toolset failed: {0}")]
     ToolSet(BoxError),
+    #[error("middleware failed: {0}")]
+    Middleware(BoxError),
     #[error("response has no choices")]
     NoChoices,
     #[error("stream ended without any chunks")]
@@ -65,8 +71,9 @@ const DEFAULT_MAX_ITERATIONS: usize = 20;
 pub struct Agent<P: LlmProvider, C: Sync = (), O = String> {
     model: ChatModel<P>,
     toolsets: Vec<Box<dyn ToolSet<C>>>,
-    tools: Vec<salomo_llm::Tool>,
+    tools: Vec<Tool>,
     routes: HashMap<String, usize>,
+    middlewares: Vec<Box<dyn Middleware<C>>>,
     max_iterations: usize,
     response_format: Option<ResponseFormat>,
     output: PhantomData<fn() -> O>,
@@ -83,6 +90,7 @@ impl<P: LlmProvider, C: Sync> Agent<P, C> {
                 toolsets,
                 tools,
                 routes,
+                middlewares: Vec::new(),
                 max_iterations: DEFAULT_MAX_ITERATIONS,
                 response_format: None,
                 output: PhantomData,
@@ -103,6 +111,7 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
             toolsets: self.toolsets,
             tools: self.tools,
             routes: self.routes,
+            middlewares: self.middlewares,
             max_iterations: self.max_iterations,
             response_format: T::response_format(),
             output: PhantomData,
@@ -111,6 +120,12 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
 
     pub fn max_iterations(mut self, max_iterations: usize) -> Self {
         self.max_iterations = max_iterations;
+        self
+    }
+
+    /// Adds a middleware, inside the ones added before.
+    pub fn with_middleware(mut self, middleware: impl Middleware<C> + 'static) -> Self {
+        self.middlewares.push(Box::new(middleware));
         self
     }
 
@@ -124,7 +139,7 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
     /// Appends the assistant and tool messages of this run to `messages` and
     /// returns them with the parsed final reply. On error, or when the
     /// returned future is dropped before it finishes, `messages` is left as
-    /// it was.
+    /// it was, except for changes by [`Middleware::before_agent`].
     pub async fn invoke<'m>(
         &self,
         messages: &'m mut Vec<Message>,
@@ -148,109 +163,112 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
         &self,
         messages: &'m mut Vec<Message>,
         ctx: &C,
-        on_event: Option<&mut (dyn FnMut(Event<'_>) + Send)>,
+        on_event: Option<OnEvent<'_>>,
     ) -> Result<Response<'m, O>> {
+        for middleware in &self.middlewares {
+            let result = middleware.before_agent(messages, ctx).await;
+            result.map_err(Error::Middleware)?;
+        }
+
         let start = messages.len();
         let mut guard = Rollback {
             messages: Some(messages),
             len: start,
         };
-        let output = self.run(guard.messages(), ctx, on_event).await?;
+        let events = Events(on_event.map(Mutex::new));
+        let output = self.run(guard.messages(), ctx, &events).await?;
+
+        for middleware in self.middlewares.iter().rev() {
+            let result = middleware
+                .after_agent(&guard.messages()[start..], ctx)
+                .await;
+            result.map_err(Error::Middleware)?;
+        }
+
         Ok(Response {
             messages: &guard.commit()[start..],
             output,
         })
     }
 
-    async fn run(
-        &self,
-        messages: &mut Vec<Message>,
-        ctx: &C,
-        mut on_event: Option<&mut (dyn FnMut(Event<'_>) + Send)>,
-    ) -> Result<O> {
-        let options = CompletionOptions {
-            tools: &self.tools,
-            response_format: self.response_format.as_ref(),
-            ..Default::default()
-        };
-
+    async fn run(&self, messages: &mut Vec<Message>, ctx: &C, events: &Events<'_>) -> Result<O> {
         for _ in 0..self.max_iterations {
-            let reply = match on_event.as_deref_mut() {
-                None => first_message(self.model.completion(messages, options).await?)?,
-                Some(on_event) => self.stream_reply(messages, options, on_event).await?,
+            let request = ModelRequest {
+                messages,
+                tools: &self.tools,
+                response_format: self.response_format.as_ref(),
             };
-            let calls = reply.tool_calls.clone().unwrap_or_default();
-            messages.push(reply);
-            if let Some(on_event) = on_event.as_deref_mut() {
-                on_event(Event::Message(&messages[messages.len() - 1]));
-            }
+            let call = ModelCall {
+                model: &self.model,
+                request,
+                events,
+                changed: Mutex::default(),
+            };
+            let next = ModelNext::new(&self.middlewares, &call);
+            let reply = first_message(next.run(request, ctx).await?)?;
+            let changed = call.changed.into_inner();
+            let mut changed = changed.unwrap_or_else(PoisonError::into_inner);
 
+            events.emit(Event::Message(&reply));
+            if let Some(messages) = &mut changed.messages {
+                messages.push(reply.clone());
+            }
+            messages.push(reply);
+
+            let reply = &messages[messages.len() - 1];
+            let calls = reply.tool_calls.as_deref().unwrap_or_default();
             if calls.is_empty() {
-                let content = messages[messages.len() - 1].content.as_deref();
-                let content = content.unwrap_or_default();
+                let content = reply.content.as_deref().unwrap_or_default();
                 return O::parse(content).map_err(|source| Error::InvalidOutput {
                     content: content.to_owned(),
                     source,
                 });
             }
 
-            // Results are added as soon as each tool finishes
+            // The calls were made against the request as changed by the middlewares
+            let conversation = changed.messages.as_deref().unwrap_or(messages);
+            let tools = changed.tools.as_deref().unwrap_or(&self.tools);
             let mut pending: FuturesUnordered<_> = calls
                 .iter()
-                .map(|call| async move { (call, self.call_tool(call, ctx).await) })
+                .map(|call| async move {
+                    let request = ToolCallRequest {
+                        call,
+                        tool: tools.iter().find(|t| t.function.name == call.function.name),
+                        messages: conversation,
+                    };
+                    let next = ToolNext::new(&self.middlewares, self);
+                    let result = next.run(request, ctx).await?;
+                    Ok::<_, Error>(Message::tool(&call.id, result))
+                })
                 .collect();
-            while let Some((call, result)) = pending.next().await {
-                messages.push(Message::tool(&call.id, result));
-                if let Some(on_event) = on_event.as_deref_mut() {
-                    on_event(Event::Message(&messages[messages.len() - 1]));
-                }
+
+            // Reported as soon as each tool finishes, but added afterwards:
+            // the running calls borrow the conversation
+            let mut results = Vec::with_capacity(calls.len());
+            while let Some(result) = pending.next().await {
+                let message = result?;
+                events.emit(Event::Message(&message));
+                results.push(message);
             }
+            drop(pending);
+            messages.extend(results);
         }
 
         Err(Error::MaxIterations(self.max_iterations))
     }
+}
 
-    /// Streams a reply, reporting the deltas of its first choice.
-    async fn stream_reply(
-        &self,
-        messages: &[Message],
-        options: CompletionOptions<'_>,
-        on_event: &mut (dyn FnMut(Event<'_>) + Send),
-    ) -> Result<Message> {
-        let mut chunks = self.model.stream(messages, options).await?;
-        let mut completion: Option<ChatCompletion> = None;
-        while let Some(chunk) = chunks.next().await {
-            let chunk = chunk?;
-            let completion = match &mut completion {
-                Some(completion) => {
-                    completion.append_chunk(&chunk);
-                    completion
-                }
-                None => completion.insert(ChatCompletion::from_chunk(&chunk)),
-            };
-
-            // The agent only uses the first choice
-            let delta = chunk.choices.iter().find(|c| c.index == 0);
-            let partial = completion.choices.iter().find(|c| c.index == 0);
-            if let (Some(delta), Some(partial)) = (delta, partial) {
-                on_event(Event::Delta {
-                    delta: &delta.delta,
-                    partial: &partial.message,
-                });
-            }
-        }
-
-        first_message(completion.ok_or(Error::EmptyStream)?)
-    }
-
+#[async_trait]
+impl<P: LlmProvider, C: Sync, O: Output> ToolEndpoint<C> for Agent<P, C, O> {
     /// Errors are reported back to the model so it can correct itself.
-    async fn call_tool(&self, call: &ToolCall, ctx: &C) -> String {
-        let name = &call.function.name;
+    async fn call_tool(&self, request: ToolCallRequest<'_>, ctx: &C) -> String {
+        let function = &request.call.function;
+        let name = &function.name;
         let Some(&toolset) = self.routes.get(name) else {
             return format!("Error: unknown tool {name:?}");
         };
 
-        let arguments = match call.function.arguments.as_str() {
+        let arguments = match function.arguments.as_str() {
             "" => "{}",
             arguments => arguments,
         };
@@ -267,9 +285,103 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
     }
 }
 
+type OnEvent<'e> = &'e mut (dyn FnMut(Event<'_>) + Send);
+
+/// The event callback of a run, if streaming.
+///
+/// Locked because middlewares share the model call, and may run it repeatedly.
+struct Events<'e>(Option<Mutex<OnEvent<'e>>>);
+
+impl Events<'_> {
+    fn is_streaming(&self) -> bool {
+        self.0.is_some()
+    }
+
+    fn emit(&self, event: Event<'_>) {
+        if let Some(on_event) = &self.0 {
+            let mut on_event = on_event.lock().unwrap_or_else(PoisonError::into_inner);
+            (*on_event)(event);
+        }
+    }
+}
+
+/// What the middlewares changed in the request that reached the model.
+#[derive(Default)]
+struct Changed {
+    messages: Option<Vec<Message>>,
+    tools: Option<Vec<Tool>>,
+}
+
+/// One model call of a run.
+struct ModelCall<'a, 'e, P: LlmProvider> {
+    model: &'a ChatModel<P>,
+    /// The request as made by the agent.
+    request: ModelRequest<'a>,
+    events: &'a Events<'e>,
+    changed: Mutex<Changed>,
+}
+
+#[async_trait]
+impl<P: LlmProvider> ModelEndpoint for ModelCall<'_, '_, P> {
+    async fn call_model(&self, request: ModelRequest<'_>) -> Result<ChatCompletion> {
+        // Only copy what is no longer the agent's own
+        let same_messages = std::ptr::eq(request.messages, self.request.messages);
+        let same_tools = std::ptr::eq(request.tools, self.request.tools);
+        *self.changed.lock().unwrap_or_else(PoisonError::into_inner) = Changed {
+            messages: (!same_messages).then(|| request.messages.to_vec()),
+            tools: (!same_tools).then(|| request.tools.to_vec()),
+        };
+
+        let options = CompletionOptions {
+            tools: request.tools,
+            response_format: request.response_format,
+            ..Default::default()
+        };
+        if self.events.is_streaming() {
+            self.stream(request.messages, options).await
+        } else {
+            Ok(self.model.completion(request.messages, options).await?)
+        }
+    }
+}
+
+impl<P: LlmProvider> ModelCall<'_, '_, P> {
+    /// Streams a completion, reporting the deltas of its first choice.
+    async fn stream(
+        &self,
+        messages: &[Message],
+        options: CompletionOptions<'_>,
+    ) -> Result<ChatCompletion> {
+        let mut chunks = self.model.stream(messages, options).await?;
+        let mut completion: Option<ChatCompletion> = None;
+        while let Some(chunk) = chunks.next().await {
+            let chunk = chunk?;
+            let completion = match &mut completion {
+                Some(completion) => {
+                    completion.append_chunk(&chunk);
+                    completion
+                }
+                None => completion.insert(ChatCompletion::from_chunk(&chunk)),
+            };
+
+            // The agent only uses the first choice
+            let delta = chunk.choices.iter().find(|c| c.index == 0);
+            let partial = completion.choices.iter().find(|c| c.index == 0);
+            if let (Some(delta), Some(partial)) = (delta, partial) {
+                self.events.emit(Event::Delta {
+                    delta: &delta.delta,
+                    partial: &partial.message,
+                });
+            }
+        }
+
+        completion.ok_or(Error::EmptyStream)
+    }
+}
+
 async fn collect_tools<C: Sync>(
     toolsets: &[Box<dyn ToolSet<C>>],
-) -> Result<(Vec<salomo_llm::Tool>, HashMap<String, usize>)> {
+) -> Result<(Vec<Tool>, HashMap<String, usize>)> {
     let mut tools = Vec::new();
     let mut routes = HashMap::new();
     for (i, toolset) in toolsets.iter().enumerate() {

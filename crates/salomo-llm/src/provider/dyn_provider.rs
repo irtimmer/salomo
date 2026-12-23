@@ -22,7 +22,7 @@ pub trait DynProvider: Send + Sync {
     ) -> BoxFuture<'a, Result<ChunkStream>>;
 }
 
-impl<P: LlmProvider + Send + Sync> DynProvider for P {
+impl<P: LlmProvider> DynProvider for P {
     fn completion<'a>(
         &'a self,
         request: &'a ChatCompletionRequest,
