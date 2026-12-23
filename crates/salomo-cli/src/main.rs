@@ -94,7 +94,7 @@ async fn chat(
         messages.push(Message::user(text));
         let spinner = ProgressBar::new_spinner().with_message("Thinking...");
         spinner.enable_steady_tick(Duration::from_millis(100));
-        let result = model.completion(&messages).await;
+        let result = model.completion(&messages, &[], None, None).await;
         spinner.finish_and_clear();
 
         let reply = match result {
@@ -115,6 +115,8 @@ async fn chat(
             role: Role::Assistant,
             content: reply.content.clone(),
             reasoning_content: None,
+            tool_calls: None,
+            tool_call_id: None,
         });
         if let Some(reasoning) = &reply.reasoning_content {
             reasoning_skin.print_text(reasoning);
