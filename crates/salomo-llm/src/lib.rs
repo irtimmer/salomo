@@ -1,11 +1,13 @@
 //! LLM messages and providers for salomo.
 
 pub mod messages;
+pub mod model;
 pub mod provider;
 
 use std::time::Duration;
 
 pub use messages::*;
+pub use model::ChatModel;
 pub use provider::{LlamaCppProvider, LlmProvider, OpenAIProvider};
 
 /// Default request timeout of the providers.

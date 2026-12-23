@@ -6,9 +6,7 @@ use console::style;
 use indicatif::ProgressBar;
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
-use salomo_llm::{
-    ChatCompletionRequest, LlamaCppProvider, LlmProvider, Message, OpenAIProvider, Role,
-};
+use salomo_llm::{ChatModel, LlamaCppProvider, LlmProvider, Message, OpenAIProvider, Role};
 use termimad::MadSkin;
 use termimad::crossterm::style::Attribute;
 
@@ -56,9 +54,10 @@ struct Args {
 
 async fn chat(
     provider: impl LlmProvider,
-    model: String,
+    model_name: String,
     system: Option<String>,
 ) -> rustyline::Result<()> {
+    let model = ChatModel::new(provider, model_name);
     let mut editor = DefaultEditor::new()?;
     let skin = MadSkin::default();
     let mut reasoning_skin = MadSkin::default();
@@ -95,9 +94,7 @@ async fn chat(
         messages.push(Message::user(text));
         let spinner = ProgressBar::new_spinner().with_message("Thinking...");
         spinner.enable_steady_tick(Duration::from_millis(100));
-        let result = provider
-            .completion(&ChatCompletionRequest::new(&model, messages.clone()))
-            .await;
+        let result = model.completion(&messages).await;
         spinner.finish_and_clear();
 
         let reply = match result {
