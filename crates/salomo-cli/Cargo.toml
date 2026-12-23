@@ -19,4 +19,5 @@ dotenvy = "0.15"
 indicatif = "0.18"
 rustyline = "19"
 termimad = "0.35"
+thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

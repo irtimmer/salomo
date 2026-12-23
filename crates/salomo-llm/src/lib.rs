@@ -10,7 +10,10 @@ use std::time::Duration;
 
 pub use messages::*;
 pub use model::{ChatModel, CompletionOptions};
-pub use provider::{ChunkStream, GeminiProvider, LlamaCppProvider, LlmProvider, OpenAIProvider};
+pub use provider::{
+    BoxProvider, ChunkStream, DynProvider, GeminiProvider, LlamaCppProvider, LlmProvider,
+    OpenAIProvider, ProviderKind, UnknownProvider,
+};
 
 /// Default request timeout of the providers.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);

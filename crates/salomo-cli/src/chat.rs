@@ -1,0 +1,64 @@
+//! An interactive chat with an agent.
+
+use console::style;
+use rustyline::DefaultEditor;
+use rustyline::error::ReadlineError;
+use salomo_core::{Agent, Output};
+use salomo_llm::{LlmProvider, Message};
+
+use crate::render::{Renderer, StreamPrinter};
+
+/// Chats with `agent` until the user types `/exit` or `/quit`, or ends the
+/// input with Ctrl-D or Ctrl-C.
+///
+/// `messages` is the history to continue, e.g. a system message, and holds
+/// the whole conversation afterwards. Agent errors are shown and drop the
+/// failed turn; only errors reading the input end the chat.
+pub async fn chat<P, C, O>(
+    agent: &Agent<P, C, O>,
+    ctx: &C,
+    messages: &mut Vec<Message>,
+) -> Result<(), ReadlineError>
+where
+    P: LlmProvider,
+    C: Sync,
+    O: Output,
+{
+    let mut editor = DefaultEditor::new()?;
+    let renderer = Renderer::default();
+
+    loop {
+        let text = match editor.readline(&format!("{}: ", style("You").bold().green())) {
+            Ok(text) => text,
+            Err(ReadlineError::Interrupted | ReadlineError::Eof) => {
+                println!();
+                return Ok(());
+            }
+            Err(e) => return Err(e),
+        };
+        match text.trim() {
+            "/exit" | "/quit" => return Ok(()),
+            "" => continue,
+            _ => {}
+        }
+
+        messages.push(Message::user(text));
+        let result = {
+            let printer = StreamPrinter::new(&renderer);
+            agent
+                .invoke_streaming(messages, ctx, |event| printer.on_event(event))
+                .await
+                .map(|_| ())
+        };
+
+        if let Err(e) = result {
+            messages.pop();
+            print_error(&e);
+        }
+    }
+}
+
+/// Prints an error in the style of the chat.
+pub fn print_error(error: &dyn std::error::Error) {
+    eprintln!("{} {error}", style("Error:").bold().red());
+}

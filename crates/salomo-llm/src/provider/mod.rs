@@ -1,11 +1,13 @@
 //! LLM providers.
 
+mod dyn_provider;
 mod gemini;
 mod llamacpp;
 mod openai;
 
 use std::future::Future;
 
+pub use dyn_provider::{BoxProvider, DynProvider, ProviderKind, UnknownProvider};
 use futures::stream::BoxStream;
 pub use gemini::GeminiProvider;
 pub use llamacpp::LlamaCppProvider;
