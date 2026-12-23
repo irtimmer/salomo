@@ -3,5 +3,5 @@
 pub mod agent;
 pub mod tools;
 
-pub use agent::{Agent, Error, Result};
+pub use agent::{Agent, Error, Event, Result};
 pub use tools::{BoxError, FunctionTool, Tool, ToolSet, Tools, toolify};

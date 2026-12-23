@@ -2,7 +2,7 @@ use std::env;
 use std::time::Duration;
 
 use super::openai::non_empty;
-use super::{LlmProvider, OpenAIProvider};
+use super::{ChunkStream, LlmProvider, OpenAIProvider};
 use crate::messages::{ChatCompletion, ChatCompletionRequest};
 use crate::{DEFAULT_TIMEOUT, Result};
 
@@ -47,5 +47,9 @@ impl LlamaCppProvider {
 impl LlmProvider for LlamaCppProvider {
     async fn completion(&self, request: &ChatCompletionRequest) -> Result<ChatCompletion> {
         self.inner.completion(request).await
+    }
+
+    async fn stream(&self, request: &ChatCompletionRequest) -> Result<ChunkStream> {
+        self.inner.stream(request).await
     }
 }

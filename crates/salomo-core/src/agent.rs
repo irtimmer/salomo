@@ -2,8 +2,11 @@
 
 use std::collections::HashMap;
 
-use futures::future::join_all;
-use salomo_llm::{ChatModel, LlmProvider, Message, ToolCall};
+use futures::StreamExt;
+use futures::stream::FuturesUnordered;
+use salomo_llm::{
+    ChatCompletion, ChatModel, CompletionOptions, Delta, LlmProvider, Message, ToolCall,
+};
 use serde_json::Value;
 
 use crate::tools::{BoxError, ToolSet};
@@ -20,6 +23,20 @@ pub enum Error {
     ToolSet(BoxError),
     #[error("response has no choices")]
     NoChoices,
+    #[error("stream ended without any chunks")]
+    EmptyStream,
+}
+
+/// Progress of [`Agent::invoke_streaming`].
+#[derive(Debug, Clone, Copy)]
+pub enum Event<'a> {
+    /// A piece of the assistant message being streamed, and that message so far.
+    Delta {
+        delta: &'a Delta,
+        partial: &'a Message,
+    },
+    /// A complete message: an assistant reply or a tool result.
+    Message(&'a Message),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -67,48 +84,115 @@ impl<P: LlmProvider, C: Sync> Agent<P, C> {
     /// Runs the model until it answers without calling tools.
     ///
     /// Appends the assistant and tool messages of this run to `messages` and
-    /// returns them. On error `messages` is left as it was.
+    /// returns them. On error, or when the returned future is dropped before
+    /// it finishes, `messages` is left as it was.
     pub async fn invoke<'m>(
         &self,
         messages: &'m mut Vec<Message>,
         ctx: &C,
     ) -> Result<&'m [Message]> {
-        let start = messages.len();
-        match self.run(messages, ctx).await {
-            Ok(()) => Ok(&messages[start..]),
-            Err(e) => {
-                messages.truncate(start);
-                Err(e)
-            }
-        }
+        self.run_guarded(messages, ctx, None).await
     }
 
-    async fn run(&self, messages: &mut Vec<Message>, ctx: &C) -> Result<()> {
+    /// Like [`Agent::invoke`], streaming the replies and reporting the
+    /// progress to `on_event`.
+    pub async fn invoke_streaming<'m>(
+        &self,
+        messages: &'m mut Vec<Message>,
+        ctx: &C,
+        mut on_event: impl FnMut(Event<'_>) + Send,
+    ) -> Result<&'m [Message]> {
+        self.run_guarded(messages, ctx, Some(&mut on_event)).await
+    }
+
+    async fn run_guarded<'m>(
+        &self,
+        messages: &'m mut Vec<Message>,
+        ctx: &C,
+        on_event: Option<&mut (dyn FnMut(Event<'_>) + Send)>,
+    ) -> Result<&'m [Message]> {
+        let start = messages.len();
+        let mut guard = Rollback {
+            messages: Some(messages),
+            len: start,
+        };
+        self.run(guard.messages(), ctx, on_event).await?;
+        Ok(&guard.commit()[start..])
+    }
+
+    async fn run(
+        &self,
+        messages: &mut Vec<Message>,
+        ctx: &C,
+        mut on_event: Option<&mut (dyn FnMut(Event<'_>) + Send)>,
+    ) -> Result<()> {
+        let options = CompletionOptions {
+            tools: &self.tools,
+            ..Default::default()
+        };
+
         for _ in 0..self.max_iterations {
-            let response = self
-                .model
-                .completion(messages, &self.tools, None, None)
-                .await?;
-            let reply = response
-                .choices
-                .into_iter()
-                .next()
-                .ok_or(Error::NoChoices)?
-                .message;
+            let reply = match on_event.as_deref_mut() {
+                None => first_message(self.model.completion(messages, options).await?)?,
+                Some(on_event) => self.stream_reply(messages, options, on_event).await?,
+            };
             let calls = reply.tool_calls.clone().unwrap_or_default();
             messages.push(reply);
+            if let Some(on_event) = on_event.as_deref_mut() {
+                on_event(Event::Message(&messages[messages.len() - 1]));
+            }
 
             if calls.is_empty() {
                 return Ok(());
             }
 
-            let results = join_all(calls.iter().map(|call| self.call_tool(call, ctx))).await;
-            for (call, result) in calls.iter().zip(results) {
+            // Results are added as soon as each tool finishes
+            let mut pending: FuturesUnordered<_> = calls
+                .iter()
+                .map(|call| async move { (call, self.call_tool(call, ctx).await) })
+                .collect();
+            while let Some((call, result)) = pending.next().await {
                 messages.push(Message::tool(&call.id, result));
+                if let Some(on_event) = on_event.as_deref_mut() {
+                    on_event(Event::Message(&messages[messages.len() - 1]));
+                }
             }
         }
 
         Err(Error::MaxIterations(self.max_iterations))
+    }
+
+    /// Streams a reply, reporting the deltas of its first choice.
+    async fn stream_reply(
+        &self,
+        messages: &[Message],
+        options: CompletionOptions<'_>,
+        on_event: &mut (dyn FnMut(Event<'_>) + Send),
+    ) -> Result<Message> {
+        let mut chunks = self.model.stream(messages, options).await?;
+        let mut completion: Option<ChatCompletion> = None;
+        while let Some(chunk) = chunks.next().await {
+            let chunk = chunk?;
+            let completion = match &mut completion {
+                Some(completion) => {
+                    completion.append_chunk(&chunk);
+                    completion
+                }
+                None => completion.insert(ChatCompletion::from_chunk(&chunk)),
+            };
+
+            // The agent only uses the first choice
+            let delta = chunk.choices.iter().find(|c| c.index == 0);
+            let partial = completion.choices.iter().find(|c| c.index == 0);
+            if let (Some(delta), Some(partial)) = (delta, partial) {
+                on_event(Event::Delta {
+                    delta: &delta.delta,
+                    partial: &partial.message,
+                });
+            }
+        }
+
+        first_message(completion.ok_or(Error::EmptyStream)?)
     }
 
     /// Errors are reported back to the model so it can correct itself.
@@ -155,5 +239,34 @@ async fn collect_tools<C: Sync>(
 async fn close_all<C: Sync>(toolsets: &mut [Box<dyn ToolSet<C>>]) {
     for toolset in toolsets.iter_mut().rev() {
         toolset.close().await;
+    }
+}
+
+fn first_message(completion: ChatCompletion) -> Result<Message> {
+    let choice = completion.choices.into_iter().next();
+    Ok(choice.ok_or(Error::NoChoices)?.message)
+}
+
+/// Truncates the messages back to `len` when dropped, unless committed.
+struct Rollback<'m> {
+    messages: Option<&'m mut Vec<Message>>,
+    len: usize,
+}
+
+impl<'m> Rollback<'m> {
+    fn messages(&mut self) -> &mut Vec<Message> {
+        self.messages.as_deref_mut().expect("not committed")
+    }
+
+    fn commit(mut self) -> &'m mut Vec<Message> {
+        self.messages.take().expect("not committed")
+    }
+}
+
+impl Drop for Rollback<'_> {
+    fn drop(&mut self) {
+        if let Some(messages) = self.messages.take() {
+            messages.truncate(self.len);
+        }
     }
 }

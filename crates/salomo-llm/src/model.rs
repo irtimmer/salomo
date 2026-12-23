@@ -2,7 +2,15 @@
 
 use crate::Result;
 use crate::messages::{ChatCompletion, ChatCompletionRequest, Message, Tool, ToolChoice};
-use crate::provider::LlmProvider;
+use crate::provider::{ChunkStream, LlmProvider};
+
+/// Optional settings of a completion request.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct CompletionOptions<'a> {
+    pub tools: &'a [Tool],
+    pub tool_choice: Option<&'a ToolChoice>,
+    pub parallel_tool_calls: Option<bool>,
+}
 
 pub struct ChatModel<P: LlmProvider> {
     provider: P,
@@ -20,17 +28,36 @@ impl<P: LlmProvider> ChatModel<P> {
     pub async fn completion(
         &self,
         messages: &[Message],
-        tools: &[Tool],
-        tool_choice: Option<ToolChoice>,
-        parallel_tool_calls: Option<bool>,
+        options: CompletionOptions<'_>,
     ) -> Result<ChatCompletion> {
-        let request = ChatCompletionRequest {
-            // some servers reject an empty tools list
-            tools: (!tools.is_empty()).then(|| tools.to_vec()),
-            tool_choice,
-            parallel_tool_calls,
-            ..ChatCompletionRequest::new(&self.model, messages.to_vec())
-        };
+        let request = self.request(messages, options, false);
         self.provider.completion(&request).await
+    }
+
+    /// Streams the completion; merge the chunks with [`ChatCompletion::from_chunk`]
+    /// and [`ChatCompletion::append_chunk`].
+    pub async fn stream(
+        &self,
+        messages: &[Message],
+        options: CompletionOptions<'_>,
+    ) -> Result<ChunkStream> {
+        let request = self.request(messages, options, true);
+        self.provider.stream(&request).await
+    }
+
+    fn request(
+        &self,
+        messages: &[Message],
+        options: CompletionOptions<'_>,
+        stream: bool,
+    ) -> ChatCompletionRequest {
+        ChatCompletionRequest {
+            stream,
+            // some servers reject an empty tools list
+            tools: (!options.tools.is_empty()).then(|| options.tools.to_vec()),
+            tool_choice: options.tool_choice.cloned(),
+            parallel_tool_calls: options.parallel_tool_calls,
+            ..ChatCompletionRequest::new(&self.model, messages.to_vec())
+        }
     }
 }

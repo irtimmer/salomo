@@ -5,15 +5,26 @@ mod openai;
 
 use std::future::Future;
 
+use futures::stream::BoxStream;
 pub use llamacpp::LlamaCppProvider;
 pub use openai::OpenAIProvider;
 
 use crate::Result;
-use crate::messages::{ChatCompletion, ChatCompletionRequest};
+use crate::messages::{ChatCompletion, ChatCompletionChunk, ChatCompletionRequest};
+
+/// The chunks of a streamed completion.
+pub type ChunkStream = BoxStream<'static, Result<ChatCompletionChunk>>;
 
 pub trait LlmProvider {
+    /// Requests a completion; `request.stream` must not be set.
     fn completion(
         &self,
         request: &ChatCompletionRequest,
     ) -> impl Future<Output = Result<ChatCompletion>> + Send;
+
+    /// Requests a streamed completion; `request.stream` must be set.
+    fn stream(
+        &self,
+        request: &ChatCompletionRequest,
+    ) -> impl Future<Output = Result<ChunkStream>> + Send;
 }

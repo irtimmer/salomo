@@ -1,11 +1,13 @@
 use std::env;
+use std::future::ready;
 use std::time::Duration;
 
+use futures::StreamExt;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 
-use super::LlmProvider;
+use super::{ChunkStream, LlmProvider};
 use crate::messages::{ChatCompletion, ChatCompletionRequest};
-use crate::{DEFAULT_TIMEOUT, Error, Result};
+use crate::{DEFAULT_TIMEOUT, Error, Result, sse};
 
 const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 
@@ -64,7 +66,7 @@ impl OpenAIProvider {
 impl LlmProvider for OpenAIProvider {
     async fn completion(&self, request: &ChatCompletionRequest) -> Result<ChatCompletion> {
         if request.stream {
-            return Err(Error::StreamingNotSupported);
+            return Err(Error::UnexpectedStream);
         }
 
         let response = self
@@ -76,6 +78,26 @@ impl LlmProvider for OpenAIProvider {
             .error_for_status()?;
         let body = response.bytes().await?;
         Ok(serde_json::from_slice(&body)?)
+    }
+
+    async fn stream(&self, request: &ChatCompletionRequest) -> Result<ChunkStream> {
+        if !request.stream {
+            return Err(Error::StreamNotSet);
+        }
+
+        let response = self
+            .client
+            .post(&self.completions_url)
+            .json(request)
+            .send()
+            .await?
+            .error_for_status()?;
+
+        // Server-sent events: only "data:" lines carry chunks, ended by "data: [DONE]"
+        let chunks = sse::data(response.bytes_stream())
+            .take_while(|data| ready(!matches!(data, Ok(data) if data == "[DONE]")))
+            .map(|data| Ok(serde_json::from_str(&data?)?));
+        Ok(chunks.boxed())
     }
 }
 

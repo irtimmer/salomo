@@ -3,13 +3,13 @@ use std::time::Duration;
 
 use clap::Parser;
 use console::style;
-use indicatif::ProgressBar;
+use indicatif::{ProgressBar, ProgressStyle};
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
-use salomo_core::{Agent, ToolSet};
+use salomo_core::{Agent, Event, ToolSet};
 use salomo_llm::{ChatModel, LlamaCppProvider, LlmProvider, Message, OpenAIProvider, Role};
-use termimad::MadSkin;
 use termimad::crossterm::style::Attribute;
+use termimad::{FmtText, MadSkin};
 
 #[derive(Debug, Clone, Copy)]
 enum Provider {
@@ -53,12 +53,12 @@ struct Args {
     system: Option<String>,
 }
 
-struct Printer {
+struct Renderer {
     skin: MadSkin,
     reasoning_skin: MadSkin,
 }
 
-impl Printer {
+impl Renderer {
     fn new() -> Self {
         let mut reasoning_skin = MadSkin::default();
         reasoning_skin
@@ -75,31 +75,82 @@ impl Printer {
         }
     }
 
-    fn print_message(&self, message: &Message) {
+    /// Renders a message for the terminal, ending in a newline.
+    fn render_message(&self, message: &Message) -> String {
         if message.role == Role::Tool {
             let content = message.content.as_deref().unwrap_or_default();
-            println!("{}", style(format!("  ↳ {content}")).dim());
-            return;
+            return format!("{}\n", style(format!("  ↳ {content}")).dim());
         }
 
+        let width = Some(termimad::terminal_size().0 as usize);
+        let mut out = String::new();
         if let Some(reasoning) = message
             .reasoning_content
             .as_deref()
             .filter(|r| !r.is_empty())
         {
-            self.reasoning_skin.print_text(reasoning);
+            out += &FmtText::from(&self.reasoning_skin, reasoning, width).to_string();
         }
         if let Some(content) = message.content.as_deref().filter(|c| !c.is_empty()) {
-            println!("{}", style("Assistant").bold().blue());
-            self.skin.print_text(content);
+            out += &format!("{}\n", style("Assistant").bold().blue());
+            out += &FmtText::from(&self.skin, content, width).to_string();
         }
         for call in message.tool_calls.iter().flatten() {
-            println!(
-                "{}({})",
+            out += &format!(
+                "{}({})\n",
                 style(format!("⚙ {}", call.function.name)).yellow(),
                 style(&call.function.arguments).dim()
             );
         }
+        out
+    }
+}
+
+/// Shows the message being streamed in a live area and prints each message
+/// once it is complete; between messages the live area shows a spinner.
+struct Live<'r> {
+    renderer: &'r Renderer,
+    bar: ProgressBar,
+}
+
+impl<'r> Live<'r> {
+    fn new(renderer: &'r Renderer) -> Self {
+        let live = Self {
+            renderer,
+            bar: ProgressBar::new_spinner(),
+        };
+        live.bar.enable_steady_tick(Duration::from_millis(100));
+        live.thinking();
+        live
+    }
+
+    fn thinking(&self) {
+        self.bar.set_style(ProgressStyle::default_spinner());
+        self.bar.set_message("Thinking...");
+    }
+
+    fn on_event(&self, event: Event<'_>) {
+        match event {
+            Event::Delta { partial, .. } => {
+                // Only the last lines that fit on the screen
+                let rendered = self.renderer.render_message(partial);
+                let height = termimad::terminal_size().1.saturating_sub(1).max(1) as usize;
+                let lines: Vec<_> = rendered.lines().collect();
+                let visible = lines[lines.len().saturating_sub(height)..].join("\n");
+                self.bar
+                    .set_style(ProgressStyle::with_template("{msg}").unwrap());
+                self.bar.set_message(visible);
+            }
+            Event::Message(message) => {
+                let rendered = self.renderer.render_message(message);
+                self.bar.suspend(|| print!("{rendered}"));
+                self.thinking();
+            }
+        }
+    }
+
+    fn finish(self) {
+        self.bar.finish_and_clear();
     }
 }
 
@@ -122,7 +173,7 @@ async fn chat_loop(
     system: Option<String>,
 ) -> Result<(), BoxError> {
     let mut editor = DefaultEditor::new()?;
-    let printer = Printer::new();
+    let renderer = Renderer::new();
 
     let mut messages = Vec::new();
     if let Some(system) = system {
@@ -146,21 +197,16 @@ async fn chat_loop(
         }
 
         messages.push(Message::user(text));
-        let spinner = ProgressBar::new_spinner().with_message("Thinking...");
-        spinner.enable_steady_tick(Duration::from_millis(100));
-        let result = agent.invoke(&mut messages, &()).await;
-        spinner.finish_and_clear();
+        let live = Live::new(&renderer);
+        let result = agent
+            .invoke_streaming(&mut messages, &(), |event| live.on_event(event))
+            .await
+            .map(|_| ());
+        live.finish();
 
-        match result {
-            Ok(new_messages) => {
-                for message in new_messages {
-                    printer.print_message(message);
-                }
-            }
-            Err(e) => {
-                messages.pop();
-                eprintln!("{} {e}", style("Error:").bold().red());
-            }
+        if let Err(e) = result {
+            messages.pop();
+            eprintln!("{} {e}", style("Error:").bold().red());
         }
     }
     Ok(())
