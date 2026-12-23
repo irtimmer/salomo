@@ -16,6 +16,8 @@ pub struct CompletionOptions<'a> {
     pub tool_choice: Option<&'a ToolChoice>,
     pub parallel_tool_calls: Option<bool>,
     pub response_format: Option<&'a ResponseFormat>,
+    /// Return the log probabilities of the generated tokens.
+    pub logprobs: bool,
 }
 
 pub struct ChatModel<P: LlmProvider> {
@@ -64,6 +66,7 @@ impl<P: LlmProvider> ChatModel<P> {
             tool_choice: options.tool_choice.cloned(),
             parallel_tool_calls: options.parallel_tool_calls,
             response_format: options.response_format.cloned(),
+            logprobs: options.logprobs.then_some(true),
             ..ChatCompletionRequest::new(&self.model, messages.to_vec())
         }
     }

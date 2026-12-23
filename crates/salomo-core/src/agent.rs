@@ -8,7 +8,8 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use salomo_llm::{
-    ChatCompletion, ChatModel, CompletionOptions, Delta, LlmProvider, Message, ResponseFormat, Tool,
+    ChatCompletion, ChatModel, Choice, CompletionOptions, Delta, LlmProvider, Message,
+    ResponseFormat, Tool,
 };
 use serde_json::Value;
 
@@ -54,13 +55,15 @@ pub struct Response<'m, T = String> {
 /// Progress of [`Agent::invoke_streaming`].
 #[derive(Debug, Clone, Copy)]
 pub enum Event<'a> {
-    /// A piece of the assistant message being streamed, and that message so far.
+    /// A piece of the reply being streamed, and that reply so far.
     Delta {
         delta: &'a Delta,
-        partial: &'a Message,
+        partial: &'a Choice,
     },
-    /// A complete message: an assistant reply or a tool result.
-    Message(&'a Message),
+    /// A complete reply of the assistant, with its logprobs if asked for.
+    Reply(&'a Choice),
+    /// The message with the result of a tool call.
+    ToolResult(&'a Message),
 }
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
@@ -76,6 +79,7 @@ pub struct Agent<P: LlmProvider, C: Sync = (), O = String> {
     middlewares: Vec<Box<dyn Middleware<C>>>,
     max_iterations: usize,
     response_format: Option<ResponseFormat>,
+    logprobs: bool,
     output: PhantomData<fn() -> O>,
 }
 
@@ -93,6 +97,7 @@ impl<P: LlmProvider, C: Sync> Agent<P, C> {
                 middlewares: Vec::new(),
                 max_iterations: DEFAULT_MAX_ITERATIONS,
                 response_format: None,
+                logprobs: false,
                 output: PhantomData,
             }),
             Err(e) => {
@@ -114,12 +119,20 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
             middlewares: self.middlewares,
             max_iterations: self.max_iterations,
             response_format: T::response_format(),
+            logprobs: self.logprobs,
             output: PhantomData,
         }
     }
 
     pub fn max_iterations(mut self, max_iterations: usize) -> Self {
         self.max_iterations = max_iterations;
+        self
+    }
+
+    /// Asks the model for the logprobs of the generated tokens, reported in
+    /// [`Event::Delta`] and [`Event::Reply`].
+    pub fn logprobs(mut self, logprobs: bool) -> Self {
+        self.logprobs = logprobs;
         self
     }
 
@@ -197,6 +210,7 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
                 messages,
                 tools: &self.tools,
                 response_format: self.response_format.as_ref(),
+                logprobs: self.logprobs,
             };
             let call = ModelCall {
                 model: &self.model,
@@ -205,11 +219,12 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
                 changed: Mutex::default(),
             };
             let next = ModelNext::new(&self.middlewares, &call);
-            let reply = first_message(next.run(request, ctx).await?)?;
+            let choice = first_choice(next.run(request, ctx).await?)?;
             let changed = call.changed.into_inner();
             let mut changed = changed.unwrap_or_else(PoisonError::into_inner);
 
-            events.emit(Event::Message(&reply));
+            events.emit(Event::Reply(&choice));
+            let reply = choice.message;
             if let Some(messages) = &mut changed.messages {
                 messages.push(reply.clone());
             }
@@ -247,7 +262,7 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
             let mut results = Vec::with_capacity(calls.len());
             while let Some(result) = pending.next().await {
                 let message = result?;
-                events.emit(Event::Message(&message));
+                events.emit(Event::ToolResult(&message));
                 results.push(message);
             }
             drop(pending);
@@ -335,6 +350,7 @@ impl<P: LlmProvider> ModelEndpoint for ModelCall<'_, '_, P> {
         let options = CompletionOptions {
             tools: request.tools,
             response_format: request.response_format,
+            logprobs: request.logprobs,
             ..Default::default()
         };
         if self.events.is_streaming() {
@@ -370,7 +386,7 @@ impl<P: LlmProvider> ModelCall<'_, '_, P> {
             if let (Some(delta), Some(partial)) = (delta, partial) {
                 self.events.emit(Event::Delta {
                     delta: &delta.delta,
-                    partial: &partial.message,
+                    partial,
                 });
             }
         }
@@ -402,9 +418,9 @@ async fn close_all<C: Sync>(toolsets: &mut [Box<dyn ToolSet<C>>]) {
     }
 }
 
-fn first_message(completion: ChatCompletion) -> Result<Message> {
+fn first_choice(completion: ChatCompletion) -> Result<Choice> {
     let choice = completion.choices.into_iter().next();
-    Ok(choice.ok_or(Error::NoChoices)?.message)
+    choice.ok_or(Error::NoChoices)
 }
 
 /// Truncates the messages back to `len` when dropped, unless committed.

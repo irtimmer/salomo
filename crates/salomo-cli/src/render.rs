@@ -2,10 +2,10 @@
 
 use std::time::Duration;
 
-use console::style;
+use console::{measure_text_width, style};
 use indicatif::{ProgressBar, ProgressStyle};
 use salomo_core::Event;
-use salomo_llm::{Message, Role};
+use salomo_llm::{Choice, Message, Role, TokenLogprob};
 use termimad::crossterm::style::Attribute;
 use termimad::{FmtText, MadSkin};
 
@@ -36,23 +36,38 @@ impl Default for Renderer {
 impl Renderer {
     /// Renders a message for the terminal, ending in a newline.
     pub fn render_message(&self, message: &Message) -> String {
+        self.render(message, &[])
+    }
+
+    /// Renders a reply like [`Renderer::render_message`], but if it has
+    /// logprobs, with its tokens colored by probability instead of as Markdown.
+    pub fn render_choice(&self, choice: &Choice) -> String {
+        let logprobs = choice.logprobs.as_ref();
+        let tokens = logprobs.and_then(|l| l.content.as_deref());
+        self.render(&choice.message, tokens.unwrap_or_default())
+    }
+
+    fn render(&self, message: &Message, tokens: &[TokenLogprob]) -> String {
         if message.role == Role::Tool {
             let content = message.content.as_deref().unwrap_or_default();
             return format!("{}\n", style(format!("  ↳ {content}")).dim());
         }
 
-        let width = Some(termimad::terminal_size().0 as usize);
+        let width = termimad::terminal_size().0 as usize;
         let mut out = String::new();
         if let Some(reasoning) = message
             .reasoning_content
             .as_deref()
             .filter(|r| !r.is_empty())
         {
-            out += &FmtText::from(&self.reasoning_skin, reasoning, width).to_string();
+            out += &FmtText::from(&self.reasoning_skin, reasoning, Some(width)).to_string();
         }
         if let Some(content) = message.content.as_deref().filter(|c| !c.is_empty()) {
             out += &format!("{}\n", style("Assistant").bold().blue());
-            out += &FmtText::from(&self.skin, content, width).to_string();
+            out += &match color_tokens(content, tokens, width) {
+                Some(colored) => colored + "\n",
+                None => FmtText::from(&self.skin, content, Some(width)).to_string(),
+            };
         }
         for call in message.tool_calls.iter().flatten() {
             out += &format!(
@@ -67,6 +82,68 @@ impl Renderer {
     pub fn print_message(&self, message: &Message) {
         print!("{}", self.render_message(message));
     }
+}
+
+/// Colors the parts of `content` by the probability of the tokens they are
+/// from, wrapped to `width` columns.
+///
+/// The tokens may include more than the content, such as the reasoning before
+/// it. Returns `None` if the content is not found in the tokens.
+fn color_tokens(content: &str, tokens: &[TokenLogprob], width: usize) -> Option<String> {
+    // Compared as bytes, because a character can be split over tokens
+    let bytes: Vec<u8> = tokens.iter().flat_map(token_bytes).copied().collect();
+    let start = bytes
+        .windows(content.len())
+        .rposition(|window| window == content.as_bytes())?;
+
+    let content = wrap(content, width);
+    let mut out = String::new();
+    let mut token_end = 0;
+    let mut colored = 0;
+    for token in tokens {
+        token_end += token_bytes(token).len();
+        // A split character gets the color of its first token
+        let end = content.ceil_char_boundary(token_end.saturating_sub(start));
+        if end > colored {
+            let (red, green, blue) = probability_color(token.logprob);
+            // Each line on its own, so that the lines can be split
+            for line in content[colored..end].split_inclusive('\n') {
+                out += &style(line).true_color(red, green, blue).to_string();
+            }
+            colored = end;
+        }
+    }
+    Some(out)
+}
+
+/// Wraps at spaces, replacing them by newlines so that byte offsets stay valid.
+fn wrap(text: &str, width: usize) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut column = 0;
+    for word in text.split_inclusive([' ', '\n']) {
+        if column + measure_text_width(word.trim_end()) > width && out.ends_with(' ') {
+            out.pop();
+            out.push('\n');
+            column = 0;
+        }
+        out += word;
+        column = match word.ends_with('\n') {
+            true => 0,
+            false => column + measure_text_width(word),
+        };
+    }
+    out
+}
+
+fn token_bytes(token: &TokenLogprob) -> &[u8] {
+    token.bytes.as_deref().unwrap_or(token.token.as_bytes())
+}
+
+/// Red for unlikely tokens, through yellow, to green for near-certain ones.
+fn probability_color(logprob: f64) -> (u8, u8, u8) {
+    let p = logprob.exp();
+    let channel = |x: f64| (255.0 * x.min(1.0)).round() as u8;
+    (channel(2.0 * (1.0 - p)), channel(2.0 * p), 60)
 }
 
 /// Shows the message being streamed in a live area and prints each message
@@ -100,7 +177,7 @@ impl<'r> StreamPrinter<'r> {
         match event {
             Event::Delta { partial, .. } => {
                 // Only the last lines that fit on the screen
-                let rendered = self.renderer.render_message(partial);
+                let rendered = self.renderer.render_choice(partial);
                 let height = termimad::terminal_size().1.saturating_sub(1).max(1) as usize;
                 let lines: Vec<_> = rendered.lines().collect();
                 let visible = lines[lines.len().saturating_sub(height)..].join("\n");
@@ -108,12 +185,14 @@ impl<'r> StreamPrinter<'r> {
                     .set_style(ProgressStyle::with_template("{msg}").unwrap());
                 self.bar.set_message(visible);
             }
-            Event::Message(message) => {
-                let rendered = self.renderer.render_message(message);
-                self.bar.suspend(|| print!("{rendered}"));
-                self.thinking();
-            }
+            Event::Reply(choice) => self.print(&self.renderer.render_choice(choice)),
+            Event::ToolResult(message) => self.print(&self.renderer.render_message(message)),
         }
+    }
+
+    fn print(&self, rendered: &str) {
+        self.bar.suspend(|| print!("{rendered}"));
+        self.thinking();
     }
 }
 

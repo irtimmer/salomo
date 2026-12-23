@@ -331,6 +331,7 @@ impl Converter {
                     ..Default::default()
                 },
                 finish_reason: Some(FinishReason::ContentFilter),
+                logprobs: None,
             });
         }
 
@@ -398,6 +399,7 @@ impl Converter {
                 tool_calls: (!tool_calls.is_empty()).then_some(tool_calls),
             },
             finish_reason,
+            logprobs: None,
         }
     }
 }

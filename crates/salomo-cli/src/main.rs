@@ -16,13 +16,19 @@ struct Args {
     /// system prompt
     #[arg(short, long)]
     system: Option<String>,
+
+    /// show tokens colored by their probability
+    #[arg(long)]
+    logprobs: bool,
 }
 
 type BoxError = Box<dyn std::error::Error>;
 
 async fn run(args: Args) -> Result<(), BoxError> {
     let toolsets: Vec<Box<dyn ToolSet>> = Vec::new();
-    let agent = Agent::new(args.model.chat_model()?, toolsets).await?;
+    let agent = Agent::new(args.model.chat_model()?, toolsets)
+        .await?
+        .logprobs(args.logprobs);
 
     let mut messages: Vec<_> = args.system.map(Message::system).into_iter().collect();
     let result = chat(&agent, &(), &mut messages).await;

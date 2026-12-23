@@ -1,8 +1,8 @@
 //! Merging streamed chunks into a completion.
 
 use crate::messages::{
-    ChatCompletion, ChatCompletionChunk, ChatCompletionObject, Choice, ChunkChoice, Delta,
-    FunctionCall, FunctionType, Message, Role, ToolCall, ToolCallDelta,
+    ChatCompletion, ChatCompletionChunk, ChatCompletionObject, Choice, ChoiceLogprobs, ChunkChoice,
+    Delta, FunctionCall, FunctionType, Message, Role, ToolCall, ToolCallDelta,
 };
 
 impl ChatCompletion {
@@ -47,6 +47,7 @@ impl ChatCompletion {
                     index,
                     message,
                     finish_reason: None,
+                    logprobs: None,
                 };
                 self.choices.insert(position, choice);
                 position
@@ -59,8 +60,24 @@ impl ChatCompletion {
 impl Choice {
     fn append_chunk_choice(&mut self, chunk_choice: &ChunkChoice) {
         self.message.apply_delta(&chunk_choice.delta);
+        if let Some(logprobs) = &chunk_choice.logprobs {
+            self.logprobs.get_or_insert_default().append(logprobs);
+        }
         if let Some(finish_reason) = chunk_choice.finish_reason {
             self.finish_reason = Some(finish_reason);
+        }
+    }
+}
+
+impl ChoiceLogprobs {
+    fn append(&mut self, other: &Self) {
+        if let Some(content) = &other.content {
+            let tokens = self.content.get_or_insert_default();
+            tokens.extend_from_slice(content);
+        }
+        if let Some(refusal) = &other.refusal {
+            let tokens = self.refusal.get_or_insert_default();
+            tokens.extend_from_slice(refusal);
         }
     }
 }

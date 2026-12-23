@@ -13,6 +13,8 @@ pub struct ModelRequest<'a> {
     pub messages: &'a [Message],
     pub tools: &'a [Tool],
     pub response_format: Option<&'a ResponseFormat>,
+    /// Ask the model for the logprobs of the generated tokens.
+    pub logprobs: bool,
 }
 
 /// A tool call about to be made.
