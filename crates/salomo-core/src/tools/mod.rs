@@ -1,6 +1,8 @@
 //! Tools the agent can call.
 
 pub mod function;
+#[cfg(feature = "mcp")]
+pub mod mcp;
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -14,6 +16,8 @@ use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 pub use function::{FunctionTool, toolify};
+#[cfg(feature = "mcp")]
+pub use mcp::McpToolSet;
 
 use crate::schema;
 

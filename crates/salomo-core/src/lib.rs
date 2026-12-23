@@ -9,4 +9,6 @@ pub mod tools;
 pub use agent::{Agent, Error, Event, Response, Result};
 pub use middleware::{Middleware, ModelNext, ModelRequest, ToolCallRequest, ToolNext};
 pub use output::{Json, Output};
+#[cfg(feature = "mcp")]
+pub use tools::McpToolSet;
 pub use tools::{BoxError, FunctionTool, Tool, ToolSet, Tools, toolify};
