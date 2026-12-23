@@ -3,6 +3,7 @@
 pub mod decision;
 mod delta;
 pub mod messages;
+pub mod mixture;
 pub mod model;
 pub mod provider;
 mod sse;
@@ -11,6 +12,7 @@ use std::time::Duration;
 
 pub use decision::*;
 pub use messages::*;
+pub use mixture::MixtureModel;
 pub use model::{ChatModel, CompletionOptions, DecisionModel};
 pub use provider::{
     BoxProvider, ChunkStream, DecisionProvider, DynProvider, GeminiProvider, LlamaCppProvider,
@@ -32,6 +34,8 @@ pub enum Error {
     Http(#[from] reqwest::Error),
     #[error("invalid response: {0}")]
     Json(#[from] serde_json::Error),
+    #[error("none of the proposers returned an answer")]
+    NoProposals,
     /// An error reported by the API itself.
     #[error("{0}")]
     Api(String),

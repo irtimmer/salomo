@@ -38,8 +38,7 @@ impl<P: LlmProvider> ChatModel<P> {
         messages: &[Message],
         options: CompletionOptions<'_>,
     ) -> Result<ChatCompletion> {
-        let request = self.request(messages, options, false);
-        self.provider.completion(&request).await
+        self.send(self.request(messages, options, false)).await
     }
 
     /// Streams the completion; merge the chunks with [`ChatCompletion::from_chunk`]
@@ -49,7 +48,22 @@ impl<P: LlmProvider> ChatModel<P> {
         messages: &[Message],
         options: CompletionOptions<'_>,
     ) -> Result<ChunkStream> {
-        let request = self.request(messages, options, true);
+        self.send_streaming(self.request(messages, options, true))
+            .await
+    }
+
+    /// Sends a request with its `model` replaced by this one.
+    pub(crate) async fn send(&self, mut request: ChatCompletionRequest) -> Result<ChatCompletion> {
+        request.model.clone_from(&self.model);
+        self.provider.completion(&request).await
+    }
+
+    /// As [`send`](Self::send), for a request with `stream` set.
+    pub(crate) async fn send_streaming(
+        &self,
+        mut request: ChatCompletionRequest,
+    ) -> Result<ChunkStream> {
+        request.model.clone_from(&self.model);
         self.provider.stream(&request).await
     }
 
