@@ -1,14 +1,17 @@
 //! Agent running the model and its tool calls.
 
 use std::collections::HashMap;
+use std::marker::PhantomData;
 
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use salomo_llm::{
-    ChatCompletion, ChatModel, CompletionOptions, Delta, LlmProvider, Message, ToolCall,
+    ChatCompletion, ChatModel, CompletionOptions, Delta, LlmProvider, Message, ResponseFormat,
+    ToolCall,
 };
 use serde_json::Value;
 
+use crate::output::Output;
 use crate::tools::{BoxError, ToolSet};
 
 #[derive(Debug, thiserror::Error)]
@@ -25,6 +28,21 @@ pub enum Error {
     NoChoices,
     #[error("stream ended without any chunks")]
     EmptyStream,
+    /// The final reply does not parse into the output type; `content` is the reply.
+    #[error("reply does not match the response format: {source}")]
+    InvalidOutput {
+        content: String,
+        source: serde_json::Error,
+    },
+}
+
+/// The result of a run.
+#[derive(Debug)]
+pub struct Response<'m, T = String> {
+    /// The messages produced during the run: assistant and tool messages.
+    pub messages: &'m [Message],
+    /// The content of the final reply, parsed into the output type.
+    pub output: T,
 }
 
 /// Progress of [`Agent::invoke_streaming`].
@@ -43,16 +61,19 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 const DEFAULT_MAX_ITERATIONS: usize = 20;
 
-pub struct Agent<P: LlmProvider, C: Sync = ()> {
+/// An agent answering with `O`: plain text by default, see [`Agent::with_output`].
+pub struct Agent<P: LlmProvider, C: Sync = (), O = String> {
     model: ChatModel<P>,
     toolsets: Vec<Box<dyn ToolSet<C>>>,
     tools: Vec<salomo_llm::Tool>,
     routes: HashMap<String, usize>,
     max_iterations: usize,
+    response_format: Option<ResponseFormat>,
+    output: PhantomData<fn() -> O>,
 }
 
 impl<P: LlmProvider, C: Sync> Agent<P, C> {
-    /// Creates an agent with the tools of `toolsets`.
+    /// Creates an agent with the tools of `toolsets`, answering in plain text.
     ///
     /// On failure the toolsets are closed.
     pub async fn new(model: ChatModel<P>, mut toolsets: Vec<Box<dyn ToolSet<C>>>) -> Result<Self> {
@@ -63,11 +84,28 @@ impl<P: LlmProvider, C: Sync> Agent<P, C> {
                 tools,
                 routes,
                 max_iterations: DEFAULT_MAX_ITERATIONS,
+                response_format: None,
+                output: PhantomData,
             }),
             Err(e) => {
                 close_all(&mut toolsets).await;
                 Err(e)
             }
+        }
+    }
+}
+
+impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
+    /// Makes the agent answer with `T`, such as [`Json`](crate::Json) of a type.
+    pub fn with_output<T: Output>(self) -> Agent<P, C, T> {
+        Agent {
+            model: self.model,
+            toolsets: self.toolsets,
+            tools: self.tools,
+            routes: self.routes,
+            max_iterations: self.max_iterations,
+            response_format: T::response_format(),
+            output: PhantomData,
         }
     }
 
@@ -84,13 +122,14 @@ impl<P: LlmProvider, C: Sync> Agent<P, C> {
     /// Runs the model until it answers without calling tools.
     ///
     /// Appends the assistant and tool messages of this run to `messages` and
-    /// returns them. On error, or when the returned future is dropped before
-    /// it finishes, `messages` is left as it was.
+    /// returns them with the parsed final reply. On error, or when the
+    /// returned future is dropped before it finishes, `messages` is left as
+    /// it was.
     pub async fn invoke<'m>(
         &self,
         messages: &'m mut Vec<Message>,
         ctx: &C,
-    ) -> Result<&'m [Message]> {
+    ) -> Result<Response<'m, O>> {
         self.run_guarded(messages, ctx, None).await
     }
 
@@ -101,7 +140,7 @@ impl<P: LlmProvider, C: Sync> Agent<P, C> {
         messages: &'m mut Vec<Message>,
         ctx: &C,
         mut on_event: impl FnMut(Event<'_>) + Send,
-    ) -> Result<&'m [Message]> {
+    ) -> Result<Response<'m, O>> {
         self.run_guarded(messages, ctx, Some(&mut on_event)).await
     }
 
@@ -110,14 +149,17 @@ impl<P: LlmProvider, C: Sync> Agent<P, C> {
         messages: &'m mut Vec<Message>,
         ctx: &C,
         on_event: Option<&mut (dyn FnMut(Event<'_>) + Send)>,
-    ) -> Result<&'m [Message]> {
+    ) -> Result<Response<'m, O>> {
         let start = messages.len();
         let mut guard = Rollback {
             messages: Some(messages),
             len: start,
         };
-        self.run(guard.messages(), ctx, on_event).await?;
-        Ok(&guard.commit()[start..])
+        let output = self.run(guard.messages(), ctx, on_event).await?;
+        Ok(Response {
+            messages: &guard.commit()[start..],
+            output,
+        })
     }
 
     async fn run(
@@ -125,9 +167,10 @@ impl<P: LlmProvider, C: Sync> Agent<P, C> {
         messages: &mut Vec<Message>,
         ctx: &C,
         mut on_event: Option<&mut (dyn FnMut(Event<'_>) + Send)>,
-    ) -> Result<()> {
+    ) -> Result<O> {
         let options = CompletionOptions {
             tools: &self.tools,
+            response_format: self.response_format.as_ref(),
             ..Default::default()
         };
 
@@ -143,7 +186,12 @@ impl<P: LlmProvider, C: Sync> Agent<P, C> {
             }
 
             if calls.is_empty() {
-                return Ok(());
+                let content = messages[messages.len() - 1].content.as_deref();
+                let content = content.unwrap_or_default();
+                return O::parse(content).map_err(|source| Error::InvalidOutput {
+                    content: content.to_owned(),
+                    source,
+                });
             }
 
             // Results are added as soon as each tool finishes

@@ -1,7 +1,9 @@
 //! Chat model bound to a provider.
 
 use crate::Result;
-use crate::messages::{ChatCompletion, ChatCompletionRequest, Message, Tool, ToolChoice};
+use crate::messages::{
+    ChatCompletion, ChatCompletionRequest, Message, ResponseFormat, Tool, ToolChoice,
+};
 use crate::provider::{ChunkStream, LlmProvider};
 
 /// Optional settings of a completion request.
@@ -10,6 +12,7 @@ pub struct CompletionOptions<'a> {
     pub tools: &'a [Tool],
     pub tool_choice: Option<&'a ToolChoice>,
     pub parallel_tool_calls: Option<bool>,
+    pub response_format: Option<&'a ResponseFormat>,
 }
 
 pub struct ChatModel<P: LlmProvider> {
@@ -57,6 +60,7 @@ impl<P: LlmProvider> ChatModel<P> {
             tools: (!options.tools.is_empty()).then(|| options.tools.to_vec()),
             tool_choice: options.tool_choice.cloned(),
             parallel_tool_calls: options.parallel_tool_calls,
+            response_format: options.response_format.cloned(),
             ..ChatCompletionRequest::new(&self.model, messages.to_vec())
         }
     }

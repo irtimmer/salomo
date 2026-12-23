@@ -9,12 +9,13 @@ use async_trait::async_trait;
 use futures::future::BoxFuture;
 use salomo_llm as llm;
 use schemars::JsonSchema;
-use schemars::generate::SchemaSettings;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
 
 pub use function::{FunctionTool, toolify};
+
+use crate::schema;
 
 /// Error returned by a tool or toolset.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
@@ -76,14 +77,8 @@ impl<C: Sync, T: Tool<C>> DynTool<C> for T {
 }
 
 fn describe<C, T: Tool<C>>(tool: &T) -> llm::Tool {
-    let schema = SchemaSettings::draft2020_12()
-        .with(|s| s.inline_subschemas = true)
-        .into_generator()
-        .into_root_schema_for::<T::Args>();
-    let description = schema
-        .get("description")
-        .and_then(Value::as_str)
-        .map(str::to_owned);
+    let schema = schema::schema_for::<T::Args>(true);
+    let description = schema::description(&schema);
 
     let mut parameters = Map::new();
     parameters.insert("type".into(), json!("object"));
