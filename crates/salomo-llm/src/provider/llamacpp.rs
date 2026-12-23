@@ -2,7 +2,8 @@ use std::env;
 use std::time::Duration;
 
 use super::openai::non_empty;
-use super::{ChunkStream, LlmProvider, OpenAIProvider};
+use super::{ChunkStream, DecisionProvider, LlmProvider, OpenAIProvider};
+use crate::decision::{DecisionRequest, DecisionResponse};
 use crate::messages::{ChatCompletion, ChatCompletionRequest};
 use crate::{DEFAULT_TIMEOUT, Result};
 
@@ -51,5 +52,12 @@ impl LlmProvider for LlamaCppProvider {
 
     async fn stream(&self, request: &ChatCompletionRequest) -> Result<ChunkStream> {
         self.inner.stream(request).await
+    }
+}
+
+impl DecisionProvider for LlamaCppProvider {
+    async fn decide(&self, request: &DecisionRequest) -> Result<DecisionResponse> {
+        let response = self.inner.post("systemone", request).await?;
+        Ok(serde_json::from_slice(&response.bytes().await?)?)
     }
 }

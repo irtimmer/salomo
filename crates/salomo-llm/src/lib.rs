@@ -1,5 +1,6 @@
 //! LLM messages and providers for salomo.
 
+pub mod decision;
 mod delta;
 pub mod messages;
 pub mod model;
@@ -8,11 +9,12 @@ mod sse;
 
 use std::time::Duration;
 
+pub use decision::*;
 pub use messages::*;
-pub use model::{ChatModel, CompletionOptions};
+pub use model::{ChatModel, CompletionOptions, DecisionModel};
 pub use provider::{
-    BoxProvider, ChunkStream, DynProvider, GeminiProvider, LlamaCppProvider, LlmProvider,
-    OpenAIProvider, ProviderKind, UnknownProvider,
+    BoxProvider, ChunkStream, DecisionProvider, DynProvider, GeminiProvider, LlamaCppProvider,
+    LlmProvider, OpenAIProvider, ProviderKind, UnknownProvider,
 };
 
 /// Default request timeout of the providers.

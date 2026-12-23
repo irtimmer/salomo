@@ -14,6 +14,7 @@ pub use llamacpp::LlamaCppProvider;
 pub use openai::OpenAIProvider;
 
 use crate::Result;
+use crate::decision::{DecisionRequest, DecisionResponse};
 use crate::messages::{ChatCompletion, ChatCompletionChunk, ChatCompletionRequest};
 
 /// The chunks of a streamed completion.
@@ -31,4 +32,12 @@ pub trait LlmProvider: Send + Sync {
         &self,
         request: &ChatCompletionRequest,
     ) -> impl Future<Output = Result<ChunkStream>> + Send;
+}
+
+/// A provider of decision models.
+pub trait DecisionProvider: Send + Sync {
+    fn decide(
+        &self,
+        request: &DecisionRequest,
+    ) -> impl Future<Output = Result<DecisionResponse>> + Send;
 }

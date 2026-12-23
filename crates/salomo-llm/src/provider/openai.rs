@@ -4,6 +4,7 @@ use std::time::Duration;
 
 use futures::StreamExt;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
+use serde::Serialize;
 
 use super::{ChunkStream, LlmProvider};
 use crate::messages::{ChatCompletion, ChatCompletionRequest};
@@ -15,7 +16,7 @@ const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
 #[derive(Debug, Clone)]
 pub struct OpenAIProvider {
     client: reqwest::Client,
-    completions_url: String,
+    base_url: String,
 }
 
 impl OpenAIProvider {
@@ -53,13 +54,24 @@ impl OpenAIProvider {
 
         Ok(Self {
             client: builder.build()?,
-            completions_url: format!("{}/chat/completions", base_url.trim_end_matches('/')),
+            base_url: base_url.trim_end_matches('/').to_owned(),
         })
     }
 
     /// Creates a provider configured from the environment with the default timeout.
     pub fn from_env() -> Result<Self> {
         Self::new(None, None, Some(DEFAULT_TIMEOUT))
+    }
+
+    /// Posts `body` as JSON to `path` below the base URL.
+    pub(super) async fn post(
+        &self,
+        path: &str,
+        body: &(impl Serialize + Sync),
+    ) -> Result<reqwest::Response> {
+        let url = format!("{}/{path}", self.base_url);
+        let response = self.client.post(url).json(body).send().await?;
+        Ok(response.error_for_status()?)
     }
 }
 
@@ -69,13 +81,7 @@ impl LlmProvider for OpenAIProvider {
             return Err(Error::UnexpectedStream);
         }
 
-        let response = self
-            .client
-            .post(&self.completions_url)
-            .json(request)
-            .send()
-            .await?
-            .error_for_status()?;
+        let response = self.post("chat/completions", request).await?;
         let body = response.bytes().await?;
         Ok(serde_json::from_slice(&body)?)
     }
@@ -85,13 +91,7 @@ impl LlmProvider for OpenAIProvider {
             return Err(Error::StreamNotSet);
         }
 
-        let response = self
-            .client
-            .post(&self.completions_url)
-            .json(request)
-            .send()
-            .await?
-            .error_for_status()?;
+        let response = self.post("chat/completions", request).await?;
 
         // Server-sent events: only "data:" lines carry chunks, ended by "data: [DONE]"
         let chunks = sse::data(response.bytes_stream())
