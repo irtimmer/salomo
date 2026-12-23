@@ -1,4 +1,4 @@
-//! An interactive chat with an agent.
+//! Chatting with an agent in the terminal.
 
 use console::style;
 use rustyline::DefaultEditor;
@@ -25,7 +25,6 @@ where
     O: Output,
 {
     let mut editor = DefaultEditor::new()?;
-    let renderer = Renderer::default();
 
     loop {
         let text = match editor.readline(&format!("{}: ", style("You").bold().green())) {
@@ -47,23 +46,36 @@ where
         }
 
         messages.push(Message::user(text));
-        let result = {
-            let printer = StreamPrinter::new(&renderer);
-            agent
-                .invoke_streaming(messages, ctx, |event| printer.on_event(event))
-                .await
-                .map(|response| response.usage)
-        };
-
-        match result {
-            Ok(Some(usage)) => print!("{}", render_usage(&usage)),
-            Ok(None) => {}
-            Err(e) => {
-                messages.pop();
-                print_error(&e);
-            }
+        if let Err(e) = ask(agent, ctx, messages).await {
+            messages.pop();
+            print_error(&e);
         }
     }
+}
+
+/// Runs `agent` once on `messages`, printing its replies as they come in, the
+/// tool results and the token usage. Returns the output of the run.
+pub async fn ask<P, C, O>(
+    agent: &Agent<P, C, O>,
+    ctx: &C,
+    messages: &mut Vec<Message>,
+) -> salomo_core::Result<O>
+where
+    P: LlmProvider,
+    C: Sync,
+    O: Output,
+{
+    let renderer = Renderer::default();
+    let response = {
+        let printer = StreamPrinter::new(&renderer);
+        agent
+            .invoke_streaming(messages, ctx, |event| printer.on_event(event))
+            .await?
+    };
+    if let Some(usage) = &response.usage {
+        print!("{}", render_usage(usage));
+    }
+    Ok(response.output)
 }
 
 /// Prints an error in the style of the chat.

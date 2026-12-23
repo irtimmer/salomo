@@ -7,7 +7,7 @@ pub mod mcp;
 pub mod model;
 pub mod render;
 
-pub use chat::{chat, print_error};
+pub use chat::{ask, chat, print_error};
 pub use mcp::{McpConfig, McpError, McpServer, McpServerType};
 pub use model::{InvalidModelSpec, ModelSpec};
 pub use render::{Renderer, StreamPrinter, render_tools, render_usage};
