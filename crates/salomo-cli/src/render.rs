@@ -1,11 +1,11 @@
 //! Rendering messages to the terminal.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use console::{measure_text_width, style, truncate_str};
 use indicatif::{ProgressBar, ProgressStyle};
 use salomo_core::Event;
-use salomo_llm::{Choice, Message, Role, TokenLogprob, Tool, Usage};
+use salomo_llm::{Choice, Delta, Message, Role, TokenLogprob, Tool, ToolCall, Usage};
 use termimad::crossterm::style::Attribute;
 use termimad::{FmtText, MadSkin};
 
@@ -16,6 +16,7 @@ pub struct Renderer {
     reasoning_skin: MadSkin,
     show_reasoning: bool,
     show_tools: bool,
+    show_speeds: bool,
 }
 
 impl Default for Renderer {
@@ -34,6 +35,7 @@ impl Default for Renderer {
             reasoning_skin,
             show_reasoning: false,
             show_tools: false,
+            show_speeds: true,
         }
     }
 }
@@ -49,6 +51,19 @@ impl Renderer {
     pub fn show_tools(mut self, show: bool) -> Self {
         self.show_tools = show;
         self
+    }
+
+    /// Whether to show the speeds with the token usage; on by default. They are
+    /// wrong for a mixture of models: its usage is that of all models, but only
+    /// the last one is timed.
+    pub fn show_speeds(mut self, show: bool) -> Self {
+        self.show_speeds = show;
+        self
+    }
+
+    /// Renders the token usage of a run with, if shown, its speeds.
+    pub fn render_usage(&self, usage: &Usage, timings: &Timings) -> String {
+        render_usage(usage, self.show_speeds.then_some(timings))
     }
 
     /// Renders a message for the terminal, ending in a newline; empty if
@@ -142,8 +157,9 @@ pub fn render_tools(tools: &[Tool]) -> String {
 /// Renders the token usage as a dimmed line, ending in a newline.
 ///
 /// The completion is split into thinking and output if the provider reports
-/// the reasoning tokens.
-pub fn render_usage(usage: &Usage) -> String {
+/// the reasoning tokens. With `timings` it includes the speeds: of the prefill
+/// for the input that was not cached, and of the decoding.
+pub fn render_usage(usage: &Usage, timings: Option<&Timings>) -> String {
     let prompt = usage.prompt_tokens_details.as_ref();
     let cached = prompt.map_or(0, |details| details.cached_tokens);
     let completion = match &usage.completion_tokens_details {
@@ -155,12 +171,28 @@ pub fn render_usage(usage: &Usage) -> String {
         None => format!("{} completion", usage.completion_tokens),
     };
 
-    let line = format!(
-        "tokens: {} total ({} input, {cached} cached, {completion})",
+    let input = usage.prompt_tokens.saturating_sub(cached);
+    let mut line = format!(
+        "tokens: {} total ({input} input, {cached} cached, {completion})",
         usage.total_tokens,
-        usage.prompt_tokens.saturating_sub(cached),
     );
+    if let Some(timings) = timings {
+        // The first token of each reply is part of the prefill
+        let decoded = usage.completion_tokens.saturating_sub(timings.replies);
+        if let Some(speed) = speed(input, timings.prefill) {
+            line += &format!(", prefill {speed}");
+        }
+        if let Some(speed) = speed(decoded, timings.decoding) {
+            line += &format!(", decoding {speed}");
+        }
+    }
     format!("{}\n", style(line).dim())
+}
+
+/// `None` if there is nothing to measure.
+fn speed(tokens: u64, time: Duration) -> Option<String> {
+    let known = tokens > 0 && !time.is_zero();
+    known.then(|| format!("{:.1} tokens/s", tokens as f64 / time.as_secs_f64()))
 }
 
 /// Colors the parts of `content` by the probability of the tokens they are
@@ -225,8 +257,54 @@ fn probability_color(logprob: f64) -> (u8, u8, u8) {
     (channel(2.0 * (1.0 - p)), channel(2.0 * p), 60)
 }
 
+/// How long tokens have to come in before their speed is shown live.
+const MIN_SPEED_TIME: Duration = Duration::from_millis(500);
+
+/// How long the model took during a run, measured from its events.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct Timings {
+    /// Until the first token of each reply, including the network latency.
+    pub prefill: Duration,
+    /// From the first until the last token of each reply.
+    pub decoding: Duration,
+    /// The number of replies these are the sums of.
+    pub replies: u64,
+}
+
+/// The reply being received.
+struct Progress {
+    /// When the model was called.
+    start: Instant,
+    /// When the first and the last token came in.
+    received: Option<(Instant, Instant)>,
+    /// Counted as one per delta, as the usage only comes at the end.
+    tokens: u64,
+}
+
+impl Progress {
+    fn new() -> Self {
+        Self {
+            start: Instant::now(),
+            received: None,
+            tokens: 0,
+        }
+    }
+
+    fn add(&mut self, delta: &Delta) {
+        let texts = [&delta.content, &delta.reasoning_content];
+        let has_text = texts.into_iter().flatten().any(|text| !text.is_empty());
+        if has_text || delta.tool_calls.is_some() {
+            let now = Instant::now();
+            let first = self.received.map_or(now, |(first, _)| first);
+            self.received = Some((first, now));
+            self.tokens += 1;
+        }
+    }
+}
+
 /// Shows the message being streamed in a live area and prints each message
-/// once it is complete; between messages the live area shows a spinner.
+/// once it is complete. Below it a spinner shows the tokens received so far, or
+/// the tools that are running.
 ///
 /// Pass its [`on_event`](StreamPrinter::on_event) to
 /// [`Agent::invoke_streaming`](salomo_core::Agent::invoke_streaming); the live
@@ -234,6 +312,10 @@ fn probability_color(logprob: f64) -> (u8, u8, u8) {
 pub struct StreamPrinter<'r> {
     renderer: &'r Renderer,
     bar: ProgressBar,
+    progress: Progress,
+    timings: Timings,
+    /// The calls without a result yet.
+    running: Vec<ToolCall>,
 }
 
 impl<'r> StreamPrinter<'r> {
@@ -241,40 +323,82 @@ impl<'r> StreamPrinter<'r> {
         let live = Self {
             renderer,
             bar: ProgressBar::new_spinner(),
+            progress: Progress::new(),
+            timings: Timings::default(),
+            running: Vec::new(),
         };
+        let style = ProgressStyle::with_template("{prefix}{spinner} {msg}");
+        live.bar.set_style(style.expect("the template is valid"));
         live.bar.enable_steady_tick(Duration::from_millis(100));
-        live.thinking();
+        live.update("");
         live
     }
 
-    fn thinking(&self) {
-        self.bar.set_style(ProgressStyle::default_spinner());
-        self.bar.set_message("Thinking...");
+    /// Clears the live area, giving the timings of the run.
+    pub fn finish(self) -> Timings {
+        self.timings
     }
 
-    pub fn on_event(&self, event: Event<'_>) {
-        match event {
-            Event::Delta { partial, .. } => {
-                let rendered = self.renderer.render_choice(partial);
-                if rendered.is_empty() {
-                    return self.thinking();
-                }
-                // Only the last lines that fit on the screen
-                let height = termimad::terminal_size().1.saturating_sub(1).max(1) as usize;
-                let lines: Vec<_> = rendered.lines().collect();
-                let visible = lines[lines.len().saturating_sub(height)..].join("\n");
-                self.bar
-                    .set_style(ProgressStyle::with_template("{msg}").unwrap());
-                self.bar.set_message(visible);
+    /// Shows `text` with the status below it.
+    fn update(&self, text: &str) {
+        let mut status = String::new();
+        if !self.running.is_empty() {
+            let names = self.running.iter().map(|call| &*call.function.name);
+            status = format!("Running {}...", names.collect::<Vec<_>>().join(", "));
+        } else if text.is_empty() {
+            status += "Thinking... ";
+        }
+        if let Some((first, last)) = self.progress.received {
+            let tokens = self.progress.tokens;
+            status += &format!("{tokens} tokens");
+            // The first tokens may come in at once, which says little
+            let time = last - first;
+            if time >= MIN_SPEED_TIME
+                && let Some(speed) = speed(tokens - 1, time)
+            {
+                status += &format!(", {speed}");
             }
-            Event::Reply(choice) => self.print(&self.renderer.render_choice(choice)),
-            Event::ToolResult(message) => self.print(&self.renderer.render_message(message)),
+        }
+
+        // Only the last lines that fit on the screen
+        let height = termimad::terminal_size().1.saturating_sub(2).max(1) as usize;
+        let lines: Vec<_> = text.lines().collect();
+        let visible = &lines[lines.len().saturating_sub(height)..];
+        let prefix: String = visible.iter().flat_map(|line| [line, "\n"]).collect();
+        self.bar.set_prefix(prefix);
+        self.bar.set_message(status);
+    }
+
+    pub fn on_event(&mut self, event: Event<'_>) {
+        match event {
+            Event::Delta { delta, partial } => {
+                self.progress.add(delta);
+                self.update(&self.renderer.render_choice(partial));
+            }
+            Event::Reply(choice) => {
+                if let Some((first, last)) = self.progress.received {
+                    self.timings.prefill += first - self.progress.start;
+                    self.timings.decoding += last - first;
+                    self.timings.replies += 1;
+                }
+                self.running = choice.message.tool_calls.clone().unwrap_or_default();
+                self.print(&self.renderer.render_choice(choice));
+            }
+            Event::ToolResult(message) => {
+                let id = message.tool_call_id.as_deref();
+                let call = self.running.iter().position(|c| Some(&*c.id) == id);
+                call.map(|i| self.running.remove(i));
+                self.print(&self.renderer.render_message(message));
+            }
         }
     }
 
-    fn print(&self, rendered: &str) {
+    /// Prints a complete message. The model is called again after the last
+    /// tool result, so its time starts here.
+    fn print(&mut self, rendered: &str) {
+        self.progress = Progress::new();
         self.bar.suspend(|| print!("{rendered}"));
-        self.thinking();
+        self.update("");
     }
 }
 

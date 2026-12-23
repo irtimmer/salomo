@@ -91,7 +91,8 @@ async fn run(args: Args) -> Result<(), BoxError> {
     let mut messages: Vec<_> = args.system.map(Message::system).into_iter().collect();
     let renderer = Renderer::default()
         .show_reasoning(args.show_reasoning)
-        .show_tools(args.show_tools);
+        .show_tools(args.show_tools)
+        .show_speeds(args.moa.is_empty());
     let result = chat(&agent, &(), &mut messages, &renderer).await;
     agent.close().await;
     Ok(result?)
