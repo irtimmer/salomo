@@ -118,22 +118,27 @@ pub fn render_tools(tools: &[Tool]) -> String {
 }
 
 /// Renders the token usage as a dimmed line, ending in a newline.
+///
+/// The completion is split into thinking and output if the provider reports
+/// the reasoning tokens.
 pub fn render_usage(usage: &Usage) -> String {
     let prompt = usage.prompt_tokens_details.as_ref();
     let cached = prompt.map_or(0, |details| details.cached_tokens);
-    let completion = usage.completion_tokens_details.as_ref();
-    let reasoning = completion.map_or(0, |details| details.reasoning_tokens);
+    let completion = match &usage.completion_tokens_details {
+        Some(details) => {
+            let thinking = details.reasoning_tokens;
+            let output = usage.completion_tokens.saturating_sub(thinking);
+            format!("{thinking} thinking, {output} output")
+        }
+        None => format!("{} completion", usage.completion_tokens),
+    };
 
-    let mut line = format!(
-        "tokens: {} total ({} input, {cached} cached, {} completion",
+    let line = format!(
+        "tokens: {} total ({} input, {cached} cached, {completion})",
         usage.total_tokens,
         usage.prompt_tokens.saturating_sub(cached),
-        usage.completion_tokens,
     );
-    if reasoning > 0 {
-        line += &format!(", {reasoning} reasoning");
-    }
-    format!("{}\n", style(line + ")").dim())
+    format!("{}\n", style(line).dim())
 }
 
 /// Colors the parts of `content` by the probability of the tokens they are
