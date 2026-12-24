@@ -1,8 +1,8 @@
 //! Merging streamed chunks into a completion.
 
 use crate::messages::{
-    AssistantMessage, ChatCompletion, ChatCompletionChunk, ChatCompletionObject, Choice,
-    ChoiceLogprobs, ChunkChoice, Delta, ToolCall, ToolCallDelta,
+    AssistantMessage, ChatCompletion, ChatCompletionChunk, Choice, ChoiceLogprobs, ChunkChoice,
+    Delta, ToolCall, ToolCallDelta,
 };
 
 impl ChatCompletion {
@@ -10,7 +10,6 @@ impl ChatCompletion {
     pub fn from_chunk(chunk: &ChatCompletionChunk) -> Self {
         let mut completion = Self {
             id: chunk.id.clone(),
-            object: ChatCompletionObject::ChatCompletion,
             created: chunk.created,
             model: chunk.model.clone(),
             choices: Vec::new(),

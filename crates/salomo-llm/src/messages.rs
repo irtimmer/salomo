@@ -3,13 +3,13 @@
 use std::borrow::Cow;
 use std::ops::AddAssign;
 
-use serde::{Deserialize, Serialize, Serializer};
+use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use serde_with::skip_serializing_none;
 
 use crate::settings::ModelSettings;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Role {
     System,
@@ -18,7 +18,7 @@ pub enum Role {
     Tool,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum FinishReason {
     Stop,
@@ -275,20 +275,19 @@ pub struct CompletionOptions<'a> {
     pub response_format: Option<ResponseFormat>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct PromptTokensDetails {
     #[serde(default)]
     pub cached_tokens: u64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct CompletionTokensDetails {
     #[serde(default)]
     pub reasoning_tokens: u64,
 }
 
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Usage {
     pub prompt_tokens: u64,
     pub completion_tokens: u64,
@@ -315,8 +314,7 @@ impl AddAssign for Usage {
     }
 }
 
-#[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct TopLogprob {
     pub token: String,
     pub logprob: f64,
@@ -324,8 +322,7 @@ pub struct TopLogprob {
     pub bytes: Option<Vec<u8>>,
 }
 
-#[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct TokenLogprob {
     pub token: String,
     pub logprob: f64,
@@ -335,64 +332,37 @@ pub struct TokenLogprob {
     pub top_logprobs: Vec<TopLogprob>,
 }
 
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct ChoiceLogprobs {
     pub content: Option<Vec<TokenLogprob>>,
     pub refusal: Option<Vec<TokenLogprob>>,
 }
 
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Choice {
     pub index: u32,
-    #[serde(serialize_with = "with_role")]
     pub message: AssistantMessage,
-    #[serialize_always]
     pub finish_reason: Option<FinishReason>,
     pub logprobs: Option<ChoiceLogprobs>,
 }
 
-/// Serializes a reply like the [`Message`] it becomes.
-fn with_role<S: Serializer>(message: &AssistantMessage, serializer: S) -> Result<S::Ok, S::Error> {
-    #[derive(Serialize)]
-    struct WithRole<'a> {
-        role: Role,
-        #[serde(flatten)]
-        message: &'a AssistantMessage,
-    }
-    let role = Role::Assistant;
-    WithRole { role, message }.serialize(serializer)
-}
-
-/// The `object` tag of a [`ChatCompletion`]: only `"chat.completion"`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ChatCompletionObject {
-    #[serde(rename = "chat.completion")]
-    ChatCompletion,
-}
-
-#[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ChatCompletion {
     pub id: String,
-    pub object: ChatCompletionObject,
     pub created: i64,
     pub model: String,
     pub choices: Vec<Choice>,
     pub usage: Option<Usage>,
 }
 
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct FunctionCallDelta {
     pub name: Option<String>,
     /// Partial JSON, concatenate across chunks.
     pub arguments: Option<String>,
 }
 
-#[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ToolCallDelta {
     /// Identifies the tool call being built; id/type/name only on its first chunk.
     pub index: u32,
@@ -403,8 +373,7 @@ pub struct ToolCallDelta {
     pub extra_content: Option<Value>,
 }
 
-#[skip_serializing_none]
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct Delta {
     pub role: Option<Role>,
     pub content: Option<String>,
@@ -412,28 +381,17 @@ pub struct Delta {
     pub tool_calls: Option<Vec<ToolCallDelta>>,
 }
 
-#[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ChunkChoice {
     pub index: u32,
     pub delta: Delta,
-    #[serialize_always]
     pub finish_reason: Option<FinishReason>,
     pub logprobs: Option<ChoiceLogprobs>,
 }
 
-/// The `object` tag of a [`ChatCompletionChunk`]: only `"chat.completion.chunk"`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-pub enum ChatCompletionChunkObject {
-    #[serde(rename = "chat.completion.chunk")]
-    ChatCompletionChunk,
-}
-
-#[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct ChatCompletionChunk {
     pub id: String,
-    pub object: ChatCompletionChunkObject,
     pub created: i64,
     pub model: String,
     pub choices: Vec<ChunkChoice>,

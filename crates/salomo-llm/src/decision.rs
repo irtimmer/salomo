@@ -54,7 +54,7 @@ pub struct DecisionRequest {
     pub files: Vec<String>,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Answer {
     Choice {
@@ -83,15 +83,14 @@ pub enum Answer {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 pub struct DecisionUsage {
     pub input_tokens: u64,
     #[serde(default)]
     pub output_tokens: u64,
 }
 
-#[skip_serializing_none]
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct DecisionResponse {
     pub model: Option<String>,
     /// The answers by the name of their question.

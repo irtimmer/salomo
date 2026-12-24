@@ -20,10 +20,10 @@ use self::wire::{
 use super::http::{Api, HttpClient, ProviderBuilder};
 use super::{ChunkStream, LlmProvider, response};
 use crate::messages::{
-    ChatCompletion, ChatCompletionChunk, ChatCompletionChunkObject, ChatCompletionRequest,
-    ChunkChoice, CompletionTokensDetails, ContentPart, Delta, FinishReason, FunctionCallDelta,
-    FunctionType, Message, MessageContent, PromptTokensDetails, ResponseFormat, Role,
-    ToolCallDelta, ToolChoice, Usage,
+    ChatCompletion, ChatCompletionChunk, ChatCompletionRequest, ChunkChoice,
+    CompletionTokensDetails, ContentPart, Delta, FinishReason, FunctionCallDelta, FunctionType,
+    Message, MessageContent, PromptTokensDetails, ResponseFormat, Role, ToolCallDelta, ToolChoice,
+    Usage,
 };
 use crate::settings::ReasoningEffort;
 use crate::{Result, sse};
@@ -208,7 +208,6 @@ impl Converter {
 
         ChatCompletionChunk {
             id: response.response_id.unwrap_or_else(|| self.id.clone()),
-            object: ChatCompletionChunkObject::ChatCompletionChunk,
             created: self.created,
             model: response.model_version.unwrap_or_else(|| self.model.clone()),
             choices,
