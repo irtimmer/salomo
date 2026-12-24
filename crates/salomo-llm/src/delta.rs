@@ -2,7 +2,7 @@
 
 use crate::messages::{
     AssistantMessage, ChatCompletion, ChatCompletionChunk, ChatCompletionObject, Choice,
-    ChoiceLogprobs, ChunkChoice, Delta, FunctionCall, FunctionType, ToolCall, ToolCallDelta,
+    ChoiceLogprobs, ChunkChoice, Delta, ToolCall, ToolCallDelta,
 };
 
 impl ChatCompletion {
@@ -38,9 +38,7 @@ impl ChatCompletion {
             Err(position) => {
                 let choice = Choice {
                     index,
-                    message: AssistantMessage::default(),
-                    finish_reason: None,
-                    logprobs: None,
+                    ..Default::default()
                 };
                 self.choices.insert(position, choice);
                 position
@@ -96,15 +94,7 @@ impl AssistantMessage {
         let tool_calls = self.tool_calls.get_or_insert_default();
         let index = delta.index as usize;
         if tool_calls.len() <= index {
-            tool_calls.resize_with(index + 1, || ToolCall {
-                id: String::new(),
-                r#type: FunctionType::Function,
-                function: FunctionCall {
-                    name: String::new(),
-                    arguments: String::new(),
-                },
-                extra_content: None,
-            });
+            tool_calls.resize_with(index + 1, ToolCall::default);
         }
         let tool_call = &mut tool_calls[index];
 

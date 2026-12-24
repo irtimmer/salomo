@@ -77,15 +77,8 @@ impl<C: Sync> ToolSet<C> for McpToolSet {
 }
 
 fn describe(tool: rmcp::model::Tool) -> llm::Tool {
-    llm::Tool {
-        r#type: llm::FunctionType::Function,
-        function: llm::FunctionDefinition {
-            name: tool.name.into_owned(),
-            description: tool.description.map(Into::into),
-            parameters: Some((*tool.input_schema).clone()),
-            strict: None,
-        },
-    }
+    let description = tool.description.map(Into::into);
+    llm::Tool::new(tool.name, description, (*tool.input_schema).clone())
 }
 
 /// The text of a result, or else its structured content as JSON.
