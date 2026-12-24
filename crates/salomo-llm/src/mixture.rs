@@ -1,5 +1,6 @@
 //! Mixture of agents on the level of a single model call.
 
+use std::borrow::Cow;
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -7,7 +8,9 @@ use async_trait::async_trait;
 use futures::TryStreamExt;
 use futures::future::join_all;
 
-use crate::messages::{AssistantMessage, ChatCompletion, ChatCompletionRequest, Message, Usage};
+use crate::messages::{
+    AssistantMessage, ChatCompletion, ChatCompletionRequest, CompletionOptions, Message, Usage,
+};
 use crate::model::ChatModel;
 use crate::provider::{ChunkStream, LlmProvider};
 use crate::{Error, Result};
@@ -86,39 +89,42 @@ impl MixtureModel {
         self
     }
 
-    /// Runs the proposers; returns the request for the aggregator and the
+    /// Runs the proposers; returns the messages for the aggregator and the
     /// usage so far.
     async fn propose<'a>(
         &self,
-        request: &ChatCompletionRequest<'a>,
-    ) -> Result<(ChatCompletionRequest<'a>, Option<Usage>)> {
+        request: &'a ChatCompletionRequest<'_>,
+    ) -> Result<(Cow<'a, [Message]>, Option<Usage>)> {
+        let messages = &*request.messages;
         if self.proposers.is_empty() {
-            return Ok((request.clone(), None));
+            return Ok((messages.into(), None));
         }
 
-        let proposal = ChatCompletionRequest {
+        let options = CompletionOptions {
             logprobs: None,
             top_logprobs: None,
-            ..request.clone()
+            ..request.options.clone()
         };
         let mut usage = None;
-        let mut answers = self.answers(&proposal, &mut usage).await?;
+        let mut answers = self.answers(messages, &options, &mut usage).await?;
         for _ in 0..self.rounds {
-            let refine = with_answers(proposal.clone(), &self.refine_prompt, &answers);
-            answers = self.answers(&refine, &mut usage).await?;
+            let messages = with_answers(messages, &self.refine_prompt, &answers);
+            answers = self.answers(&messages, &options, &mut usage).await?;
         }
 
-        let request = with_answers(request.clone(), &self.aggregate_prompt, &answers);
-        Ok((request, usage))
+        let messages = with_answers(messages, &self.aggregate_prompt, &answers);
+        Ok((messages.into(), usage))
     }
 
     /// The answers of the proposers that succeed, at least one.
     async fn answers(
         &self,
-        request: &ChatCompletionRequest<'_>,
+        messages: &[Message],
+        options: &CompletionOptions<'_>,
         usage: &mut Option<Usage>,
     ) -> Result<Vec<AssistantMessage>> {
-        let requests = self.proposers.iter().map(|p| p.send(request.clone()));
+        let proposers = self.proposers.iter();
+        let requests = proposers.map(|p| p.completion(messages, options.clone()));
 
         let mut answers = Vec::with_capacity(self.proposers.len());
         let mut error = None;
@@ -142,15 +148,17 @@ impl MixtureModel {
 #[async_trait]
 impl LlmProvider for MixtureModel {
     async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
-        let (request, usage) = self.propose(request).await?;
-        let mut completion = self.aggregator.send(request).await?;
+        let (messages, usage) = self.propose(request).await?;
+        let options = request.options.clone();
+        let mut completion = self.aggregator.completion(&messages, options).await?;
         add_usage(&mut completion.usage, usage);
         Ok(completion)
     }
 
     async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {
-        let (request, usage) = self.propose(request).await?;
-        let chunks = self.aggregator.send_streaming(request).await?;
+        let (messages, usage) = self.propose(request).await?;
+        let options = request.options.clone();
+        let chunks = self.aggregator.stream(&messages, options).await?;
         let Some(usage) = usage else {
             return Ok(chunks);
         };
@@ -179,13 +187,9 @@ fn add_usage(total: &mut Option<Usage>, usage: Option<Usage>) {
 
 /// Adds the prompt and answers to the leading system message, as some chat
 /// templates reject a second one.
-fn with_answers<'a>(
-    mut request: ChatCompletionRequest<'a>,
-    prompt: &str,
-    answers: &[AssistantMessage],
-) -> ChatCompletionRequest<'a> {
+fn with_answers(messages: &[Message], prompt: &str, answers: &[AssistantMessage]) -> Vec<Message> {
     let text = format!("{prompt}\n\n{}", format_answers(answers));
-    let messages = request.messages.to_mut();
+    let mut messages = messages.to_vec();
     match messages.first_mut() {
         Some(Message::System { content }) => {
             let text = match &*content.text() {
@@ -196,7 +200,7 @@ fn with_answers<'a>(
         }
         _ => messages.insert(0, Message::system(text)),
     }
-    request
+    messages
 }
 
 fn format_answers(answers: &[AssistantMessage]) -> String {

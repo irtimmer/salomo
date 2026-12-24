@@ -79,6 +79,7 @@ impl GeminiProvider {
     // Request conversion
 
     fn convert_request(&self, request: &ChatCompletionRequest<'_>) -> GenerateContentRequest {
+        let options = &request.options;
         let system: Vec<Part> = request
             .messages
             .iter()
@@ -88,7 +89,7 @@ impl GeminiProvider {
             })
             .collect();
 
-        let function_declarations: Vec<_> = request
+        let function_declarations: Vec<_> = options
             .tools
             .iter()
             .map(|tool| FunctionDeclaration {
@@ -98,21 +99,21 @@ impl GeminiProvider {
             })
             .collect();
 
-        let tool_config = request.tool_choice.as_ref().map(|choice| ToolConfig {
+        let tool_config = options.tool_choice.as_ref().map(|choice| ToolConfig {
             function_calling_config: convert_tool_choice(choice),
         });
 
         let mut generation_config = GenerationConfig {
-            max_output_tokens: request.settings.max_tokens,
-            temperature: request.settings.temperature,
+            max_output_tokens: options.settings.max_tokens,
+            temperature: options.settings.temperature,
             thinking_config: ThinkingConfig {
                 include_thoughts: self.include_thoughts,
-                thinking_level: request.settings.reasoning_effort.map(thinking_level),
+                thinking_level: options.settings.reasoning_effort.map(thinking_level),
             },
-            extra: request.settings.extra.clone(),
+            extra: options.settings.extra.clone(),
             ..Default::default()
         };
-        let schema = match &request.response_format {
+        let schema = match &options.response_format {
             None | Some(ResponseFormat::Text) => None,
             Some(ResponseFormat::JsonObject { schema }) => Some(schema.clone()),
             Some(ResponseFormat::JsonSchema { json_schema }) => Some(json_schema.schema.clone()),

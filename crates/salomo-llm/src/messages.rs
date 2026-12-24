@@ -249,13 +249,22 @@ impl From<AssistantMessage> for Message {
 
 /// A request for a completion. The conversation and tools can be borrowed, so
 /// that they are not copied for every call.
-#[skip_serializing_none]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ChatCompletionRequest<'a> {
     pub model: String,
     pub messages: Cow<'a, [Message]>,
     #[serde(flatten)]
+    pub options: CompletionOptions<'a>,
+}
+
+/// The optional part of a [`ChatCompletionRequest`].
+#[skip_serializing_none]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct CompletionOptions<'a> {
+    /// What is not set comes from the settings of the model.
+    #[serde(flatten)]
     pub settings: ModelSettings,
+    /// Return the log probabilities of the generated tokens.
     pub logprobs: Option<bool>,
     pub top_logprobs: Option<u32>,
     /// Left out when empty, as some servers reject an empty list.
@@ -264,16 +273,6 @@ pub struct ChatCompletionRequest<'a> {
     pub tool_choice: Option<ToolChoice>,
     pub parallel_tool_calls: Option<bool>,
     pub response_format: Option<ResponseFormat>,
-}
-
-impl<'a> ChatCompletionRequest<'a> {
-    pub fn new(model: impl Into<String>, messages: impl Into<Cow<'a, [Message]>>) -> Self {
-        Self {
-            model: model.into(),
-            messages: messages.into(),
-            ..Default::default()
-        }
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

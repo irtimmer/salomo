@@ -14,7 +14,7 @@ use std::time::Duration;
 pub use decision::*;
 pub use messages::*;
 pub use mixture::MixtureModel;
-pub use model::{ChatModel, CompletionOptions, DecisionModel};
+pub use model::{ChatModel, DecisionModel};
 pub use provider::{
     ChunkStream, DecisionProvider, GeminiProvider, LlamaCppProvider, LlmProvider, OpenAIProvider,
     ProviderBuilder, ProviderKind, UnknownProvider,

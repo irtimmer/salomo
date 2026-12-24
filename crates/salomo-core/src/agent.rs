@@ -387,10 +387,10 @@ impl ModelEndpoint for ModelCall<'_, '_> {
         }
 
         let options = CompletionOptions {
-            settings: Some(request.settings),
-            tools: request.tools,
-            response_format: request.response_format,
-            logprobs: request.logprobs,
+            settings: request.settings.clone(),
+            tools: request.tools.into(),
+            response_format: request.response_format.cloned(),
+            logprobs: request.logprobs.then_some(true),
             ..Default::default()
         };
         if self.events.is_streaming() {

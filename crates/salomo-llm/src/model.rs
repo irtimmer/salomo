@@ -6,24 +6,9 @@ use serde_json::Value;
 
 use crate::Result;
 use crate::decision::{DecisionRequest, DecisionResponse, Question};
-use crate::messages::{
-    ChatCompletion, ChatCompletionRequest, Message, ResponseFormat, Tool, ToolChoice,
-};
+use crate::messages::{ChatCompletion, ChatCompletionRequest, CompletionOptions, Message};
 use crate::provider::{ChunkStream, DecisionProvider, LlmProvider};
 use crate::settings::ModelSettings;
-
-/// Optional settings of a completion request.
-#[derive(Debug, Clone, Copy, Default)]
-pub struct CompletionOptions<'a> {
-    /// Used instead of the settings of the model.
-    pub settings: Option<&'a ModelSettings>,
-    pub tools: &'a [Tool],
-    pub tool_choice: Option<&'a ToolChoice>,
-    pub parallel_tool_calls: Option<bool>,
-    pub response_format: Option<&'a ResponseFormat>,
-    /// Return the log probabilities of the generated tokens.
-    pub logprobs: bool,
-}
 
 /// A model of a provider, which can be shared with other models.
 #[derive(Clone)]
@@ -42,8 +27,7 @@ impl ChatModel {
         }
     }
 
-    /// Sets how the model generates its replies, unless a request has settings
-    /// of its own.
+    /// Sets how the model generates its replies, where a request does not.
     pub fn with_settings(mut self, settings: ModelSettings) -> Self {
         self.settings = settings;
         self
@@ -73,41 +57,18 @@ impl ChatModel {
         self.provider.stream(&request).await
     }
 
-    /// Sends a request made for another model to this one, with the settings of
-    /// this one where the request has none.
-    pub(crate) async fn send(&self, request: ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
-        self.provider.completion(&self.adopt(request)).await
-    }
-
-    /// As [`send`](Self::send), streaming the completion.
-    pub(crate) async fn send_streaming(
-        &self,
-        request: ChatCompletionRequest<'_>,
-    ) -> Result<ChunkStream> {
-        self.provider.stream(&self.adopt(request)).await
-    }
-
-    fn adopt<'a>(&self, request: ChatCompletionRequest<'a>) -> ChatCompletionRequest<'a> {
-        ChatCompletionRequest {
-            model: self.model.clone(),
-            settings: request.settings.or(&self.settings),
-            ..request
-        }
-    }
-
     fn request<'a>(
         &self,
         messages: &'a [Message],
         options: CompletionOptions<'a>,
     ) -> ChatCompletionRequest<'a> {
         ChatCompletionRequest {
-            settings: options.settings.unwrap_or(&self.settings).clone(),
-            tools: options.tools.into(),
-            tool_choice: options.tool_choice.cloned(),
-            parallel_tool_calls: options.parallel_tool_calls,
-            response_format: options.response_format.cloned(),
-            logprobs: options.logprobs.then_some(true),
-            ..ChatCompletionRequest::new(&self.model, messages)
+            model: self.model.clone(),
+            messages: messages.into(),
+            options: CompletionOptions {
+                settings: options.settings.or(&self.settings),
+                ..options
+            },
         }
     }
 }

@@ -17,7 +17,7 @@ pub struct ModelRequest<'a> {
     pub tools: &'a [Tool],
     pub response_format: Option<&'a ResponseFormat>,
     /// How to generate the reply: the settings of the agent's model, unless
-    /// changed by a middleware.
+    /// changed by a middleware. What is not set still comes from the model.
     pub settings: &'a ModelSettings,
     /// Ask the model for the logprobs of the generated tokens.
     pub logprobs: bool,
