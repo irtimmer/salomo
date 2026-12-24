@@ -8,10 +8,13 @@ use crate::messages::{
     ChatCompletion, ChatCompletionRequest, Message, ResponseFormat, StreamOptions, Tool, ToolChoice,
 };
 use crate::provider::{ChunkStream, DecisionProvider, LlmProvider};
+use crate::settings::ModelSettings;
 
 /// Optional settings of a completion request.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct CompletionOptions<'a> {
+    /// Used instead of the settings of the model.
+    pub settings: Option<&'a ModelSettings>,
     pub tools: &'a [Tool],
     pub tool_choice: Option<&'a ToolChoice>,
     pub parallel_tool_calls: Option<bool>,
@@ -23,6 +26,7 @@ pub struct CompletionOptions<'a> {
 pub struct ChatModel<P: LlmProvider> {
     provider: P,
     model: String,
+    settings: ModelSettings,
 }
 
 impl<P: LlmProvider> ChatModel<P> {
@@ -30,7 +34,19 @@ impl<P: LlmProvider> ChatModel<P> {
         Self {
             provider,
             model: model.into(),
+            settings: ModelSettings::default(),
         }
+    }
+
+    /// Sets how the model generates its replies, unless a request has settings
+    /// of its own.
+    pub fn with_settings(mut self, settings: ModelSettings) -> Self {
+        self.settings = settings;
+        self
+    }
+
+    pub fn settings(&self) -> &ModelSettings {
+        &self.settings
     }
 
     pub async fn completion(
@@ -38,7 +54,8 @@ impl<P: LlmProvider> ChatModel<P> {
         messages: &[Message],
         options: CompletionOptions<'_>,
     ) -> Result<ChatCompletion> {
-        self.send(self.request(messages, options, false)).await
+        let request = self.request(messages, options, false);
+        self.provider.completion(&request).await
     }
 
     /// Streams the completion; merge the chunks with [`ChatCompletion::from_chunk`]
@@ -48,23 +65,30 @@ impl<P: LlmProvider> ChatModel<P> {
         messages: &[Message],
         options: CompletionOptions<'_>,
     ) -> Result<ChunkStream> {
-        self.send_streaming(self.request(messages, options, true))
-            .await
+        let request = self.request(messages, options, true);
+        self.provider.stream(&request).await
     }
 
-    /// Sends a request with its `model` replaced by this one.
-    pub(crate) async fn send(&self, mut request: ChatCompletionRequest) -> Result<ChatCompletion> {
-        request.model.clone_from(&self.model);
-        self.provider.completion(&request).await
+    /// Sends a request made for another model to this one, with the settings of
+    /// this one where the request has none.
+    pub(crate) async fn send(&self, request: ChatCompletionRequest) -> Result<ChatCompletion> {
+        self.provider.completion(&self.adopt(request)).await
     }
 
     /// As [`send`](Self::send), for a request with `stream` set.
     pub(crate) async fn send_streaming(
         &self,
-        mut request: ChatCompletionRequest,
+        request: ChatCompletionRequest,
     ) -> Result<ChunkStream> {
-        request.model.clone_from(&self.model);
-        self.provider.stream(&request).await
+        self.provider.stream(&self.adopt(request)).await
+    }
+
+    fn adopt(&self, request: ChatCompletionRequest) -> ChatCompletionRequest {
+        ChatCompletionRequest {
+            model: self.model.clone(),
+            settings: request.settings.or(&self.settings),
+            ..request
+        }
     }
 
     fn request(
@@ -74,6 +98,7 @@ impl<P: LlmProvider> ChatModel<P> {
         stream: bool,
     ) -> ChatCompletionRequest {
         ChatCompletionRequest {
+            settings: options.settings.unwrap_or(&self.settings).clone(),
             stream,
             // Without it servers leave the usage out of the stream
             stream_options: stream.then(StreamOptions::default),

@@ -32,6 +32,9 @@ If calling a tool is the best next step, make that tool call yourself; the propo
 /// the usage is that of all models together. Proposers that fail are left
 /// out, unless all of them do. Without proposers the aggregator answers alone.
 ///
+/// Every model uses its own settings; those of the mixture as a [`ChatModel`]
+/// go before them, for all models.
+///
 /// Convert it into a [`ChatModel`] to use it as any other model:
 ///
 /// ```ignore

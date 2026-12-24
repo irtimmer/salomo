@@ -6,6 +6,7 @@ pub mod messages;
 pub mod mixture;
 pub mod model;
 pub mod provider;
+pub mod settings;
 mod sse;
 
 use std::time::Duration;
@@ -18,6 +19,7 @@ pub use provider::{
     BoxProvider, ChunkStream, DecisionProvider, DynProvider, GeminiProvider, LlamaCppProvider,
     LlmProvider, OpenAIProvider, ProviderKind, UnknownProvider,
 };
+pub use settings::{ModelSettings, ModelSettingsBuilder, ReasoningEffort};
 
 /// Default request timeout of the providers.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);

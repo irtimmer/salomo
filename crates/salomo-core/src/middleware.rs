@@ -1,7 +1,7 @@
 //! Hooks into the runs of an agent.
 
 use async_trait::async_trait;
-use salomo_llm::{ChatCompletion, Message, ResponseFormat, Tool, ToolCall};
+use salomo_llm::{ChatCompletion, Message, ModelSettings, ResponseFormat, Tool, ToolCall};
 
 use crate::agent::Result;
 use crate::tools::{BoxError, ToolResult};
@@ -13,6 +13,9 @@ pub struct ModelRequest<'a> {
     pub messages: &'a [Message],
     pub tools: &'a [Tool],
     pub response_format: Option<&'a ResponseFormat>,
+    /// How to generate the reply: the settings of the agent's model, unless
+    /// changed by a middleware.
+    pub settings: &'a ModelSettings,
     /// Ask the model for the logprobs of the generated tokens.
     pub logprobs: bool,
 }

@@ -233,6 +233,7 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
                 messages,
                 tools: &self.tools,
                 response_format: self.response_format.as_ref(),
+                settings: self.model.settings(),
                 logprobs: self.logprobs,
             };
             let call = ModelCall {
@@ -378,6 +379,7 @@ impl<P: LlmProvider> ModelEndpoint for ModelCall<'_, '_, P> {
         };
 
         let options = CompletionOptions {
+            settings: Some(request.settings),
             tools: request.tools,
             response_format: request.response_format,
             logprobs: request.logprobs,

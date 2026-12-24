@@ -16,7 +16,7 @@ use serde_json::{Map, Value};
 use self::wire::{
     Candidate, Content, FunctionCallingConfig, FunctionCallingMode, FunctionDeclaration,
     FunctionResponse, GenerateContentRequest, GenerateContentResponse, GenerationConfig, Part,
-    ThinkingConfig, ToolConfig, UsageMetadata,
+    ThinkingConfig, ThinkingLevel, ToolConfig, UsageMetadata,
 };
 use super::openai::non_empty;
 use super::{ChunkStream, LlmProvider, response};
@@ -25,6 +25,7 @@ use crate::messages::{
     ChunkChoice, CompletionTokensDetails, Delta, FinishReason, FunctionCallDelta, FunctionType,
     Message, PromptTokensDetails, ResponseFormat, Role, ToolCallDelta, ToolChoice, Usage,
 };
+use crate::settings::ReasoningEffort;
 use crate::{DEFAULT_TIMEOUT, Error, Result, sse};
 
 const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
@@ -139,8 +140,13 @@ impl GeminiProvider {
         });
 
         let mut generation_config = GenerationConfig {
-            max_output_tokens: request.max_tokens,
-            temperature: request.temperature,
+            max_output_tokens: request.settings.max_tokens,
+            temperature: request.settings.temperature,
+            thinking_config: ThinkingConfig {
+                include_thoughts: self.include_thoughts,
+                thinking_level: request.settings.reasoning_effort.map(thinking_level),
+            },
+            extra: request.settings.extra.clone(),
             ..Default::default()
         };
         let schema = match &request.response_format {
@@ -151,11 +157,6 @@ impl GeminiProvider {
         if let Some(schema) = schema {
             generation_config.response_mime_type = Some("application/json".to_owned());
             generation_config.response_json_schema = schema;
-        }
-        if self.include_thoughts {
-            generation_config.thinking_config = Some(ThinkingConfig {
-                include_thoughts: true,
-            });
         }
 
         GenerateContentRequest {
@@ -418,6 +419,17 @@ fn convert_tool_choice(choice: &ToolChoice) -> FunctionCallingConfig {
     FunctionCallingConfig {
         mode,
         allowed_function_names,
+    }
+}
+
+fn thinking_level(effort: ReasoningEffort) -> ThinkingLevel {
+    match effort {
+        // Gemini cannot stop thinking, this is the closest
+        ReasoningEffort::None | ReasoningEffort::Minimal => ThinkingLevel::Minimal,
+        ReasoningEffort::Low => ThinkingLevel::Low,
+        ReasoningEffort::Medium => ThinkingLevel::Medium,
+        ReasoningEffort::High => ThinkingLevel::High,
+        ReasoningEffort::XHigh => ThinkingLevel::XHigh,
     }
 }
 
