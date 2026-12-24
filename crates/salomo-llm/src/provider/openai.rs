@@ -2,11 +2,12 @@ use std::future::ready;
 
 use futures::StreamExt;
 use reqwest::header::{AUTHORIZATION, HeaderName};
+use serde::Serialize;
 
 use super::http::{Api, HttpClient, ProviderBuilder};
 use super::{ChunkStream, LlmProvider, response};
 use crate::messages::{ChatCompletion, ChatCompletionRequest};
-use crate::{Error, Result, sse};
+use crate::{Result, sse};
 
 /// The API key header of OpenAI and compatible servers.
 pub(super) const BEARER: (HeaderName, &str) = (AUTHORIZATION, "Bearer ");
@@ -36,22 +37,36 @@ impl OpenAIProvider {
     }
 }
 
+/// A request for a streamed completion.
+#[derive(Serialize)]
+struct StreamRequest<'a> {
+    #[serde(flatten)]
+    request: &'a ChatCompletionRequest<'a>,
+    stream: bool,
+    stream_options: StreamOptions,
+}
+
+#[derive(Serialize)]
+struct StreamOptions {
+    /// Servers leave the usage out of the stream by default.
+    include_usage: bool,
+}
+
 impl LlmProvider for OpenAIProvider {
     async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
-        if request.stream {
-            return Err(Error::UnexpectedStream);
-        }
-
         let response = self.http.post("chat/completions", request).await?;
         response::parse(&response.bytes().await?)
     }
 
     async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {
-        if !request.stream {
-            return Err(Error::StreamNotSet);
-        }
-
-        let response = self.http.post("chat/completions", request).await?;
+        let request = StreamRequest {
+            request,
+            stream: true,
+            stream_options: StreamOptions {
+                include_usage: true,
+            },
+        };
+        let response = self.http.post("chat/completions", &request).await?;
 
         // Server-sent events: only "data:" lines carry chunks, ended by "data: [DONE]"
         let chunks = sse::data(response.bytes_stream())

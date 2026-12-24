@@ -5,7 +5,7 @@ use serde_json::Value;
 use crate::Result;
 use crate::decision::{DecisionRequest, DecisionResponse, Question};
 use crate::messages::{
-    ChatCompletion, ChatCompletionRequest, Message, ResponseFormat, StreamOptions, Tool, ToolChoice,
+    ChatCompletion, ChatCompletionRequest, Message, ResponseFormat, Tool, ToolChoice,
 };
 use crate::provider::{ChunkStream, DecisionProvider, LlmProvider};
 use crate::settings::ModelSettings;
@@ -54,7 +54,7 @@ impl<P: LlmProvider> ChatModel<P> {
         messages: &[Message],
         options: CompletionOptions<'_>,
     ) -> Result<ChatCompletion> {
-        let request = self.request(messages, options, false);
+        let request = self.request(messages, options);
         self.provider.completion(&request).await
     }
 
@@ -65,7 +65,7 @@ impl<P: LlmProvider> ChatModel<P> {
         messages: &[Message],
         options: CompletionOptions<'_>,
     ) -> Result<ChunkStream> {
-        let request = self.request(messages, options, true);
+        let request = self.request(messages, options);
         self.provider.stream(&request).await
     }
 
@@ -75,7 +75,7 @@ impl<P: LlmProvider> ChatModel<P> {
         self.provider.completion(&self.adopt(request)).await
     }
 
-    /// As [`send`](Self::send), for a request with `stream` set.
+    /// As [`send`](Self::send), streaming the completion.
     pub(crate) async fn send_streaming(
         &self,
         request: ChatCompletionRequest<'_>,
@@ -95,13 +95,9 @@ impl<P: LlmProvider> ChatModel<P> {
         &self,
         messages: &'a [Message],
         options: CompletionOptions<'a>,
-        stream: bool,
     ) -> ChatCompletionRequest<'a> {
         ChatCompletionRequest {
             settings: options.settings.unwrap_or(&self.settings).clone(),
-            stream,
-            // Without it servers leave the usage out of the stream
-            stream_options: stream.then(StreamOptions::default),
             tools: options.tools.into(),
             tool_choice: options.tool_choice.cloned(),
             parallel_tool_calls: options.parallel_tool_calls,

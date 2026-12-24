@@ -95,8 +95,6 @@ impl<P: LlmProvider> MixtureModel<P> {
         }
 
         let proposal = ChatCompletionRequest {
-            stream: false,
-            stream_options: None,
             logprobs: None,
             top_logprobs: None,
             ..request.clone()

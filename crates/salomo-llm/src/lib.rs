@@ -26,10 +26,6 @@ pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
-    #[error("request has `stream` set: use stream() instead")]
-    UnexpectedStream,
-    #[error("request does not have `stream` set: use completion() instead")]
-    StreamNotSet,
     #[error("API key is not a valid header value")]
     InvalidApiKey,
     #[error(transparent)]

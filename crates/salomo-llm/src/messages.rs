@@ -247,19 +247,6 @@ impl From<AssistantMessage> for Message {
     }
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct StreamOptions {
-    pub include_usage: bool,
-}
-
-impl Default for StreamOptions {
-    fn default() -> Self {
-        Self {
-            include_usage: true,
-        }
-    }
-}
-
 /// A request for a completion. The conversation and tools can be borrowed, so
 /// that they are not copied for every call.
 #[skip_serializing_none]
@@ -271,9 +258,6 @@ pub struct ChatCompletionRequest<'a> {
     pub settings: ModelSettings,
     pub logprobs: Option<bool>,
     pub top_logprobs: Option<u32>,
-    #[serde(default)]
-    pub stream: bool,
-    pub stream_options: Option<StreamOptions>,
     /// Left out when empty, as some servers reject an empty list.
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
     pub tools: Cow<'a, [Tool]>,
@@ -454,6 +438,6 @@ pub struct ChatCompletionChunk {
     pub created: i64,
     pub model: String,
     pub choices: Vec<ChunkChoice>,
-    /// Only on the final chunk, with `stream_options.include_usage`.
+    /// Only on the final chunk.
     pub usage: Option<Usage>,
 }

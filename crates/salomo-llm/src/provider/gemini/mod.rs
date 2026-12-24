@@ -25,7 +25,7 @@ use crate::messages::{
     ToolCallDelta, ToolChoice, Usage,
 };
 use crate::settings::ReasoningEffort;
-use crate::{Error, Result, sse};
+use crate::{Result, sse};
 
 /// Gemini 3 rejects a function call in the history without its thought
 /// signature. For calls without one (e.g. history from another model) Google
@@ -151,10 +151,6 @@ impl GeminiProvider {
 
 impl LlmProvider for GeminiProvider {
     async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
-        if request.stream {
-            return Err(Error::UnexpectedStream);
-        }
-
         let response = self.post(request, "generateContent").await?;
         let response = response::parse(&response.bytes().await?)?;
         let chunk = self.converter(&request.model).convert(response);
@@ -162,10 +158,6 @@ impl LlmProvider for GeminiProvider {
     }
 
     async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {
-        if !request.stream {
-            return Err(Error::StreamNotSet);
-        }
-
         let response = self.post(request, "streamGenerateContent?alt=sse").await?;
 
         // Server-sent events: each "data:" line is a partial GenerateContentResponse
