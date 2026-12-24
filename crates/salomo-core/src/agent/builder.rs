@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::marker::PhantomData;
 
-use salomo_llm::{ChatModel, LlmProvider, Message};
+use salomo_llm::{ChatModel, Message};
 
 use super::{Agent, Result, close_all, collect_tools};
 use crate::middleware::Middleware;
@@ -13,14 +13,14 @@ use crate::tools::{Tool, ToolSet, Tools};
 const DEFAULT_MAX_ITERATIONS: usize = 20;
 
 /// Builds an [`Agent`], see [`Agent::builder`].
-pub struct AgentBuilder<P: LlmProvider, C: Sync = (), O = String> {
+pub struct AgentBuilder<C: Sync = (), O = String> {
     /// Without its tools, as listing them can fail.
-    agent: Agent<P, C, O>,
+    agent: Agent<C, O>,
     tools: Tools<C>,
 }
 
-impl<P: LlmProvider, C: Sync> AgentBuilder<P, C> {
-    pub(super) fn new(model: ChatModel<P>) -> Self {
+impl<C: Sync> AgentBuilder<C> {
+    pub(super) fn new(model: ChatModel) -> Self {
         Self {
             agent: Agent {
                 model,
@@ -39,7 +39,7 @@ impl<P: LlmProvider, C: Sync> AgentBuilder<P, C> {
     }
 }
 
-impl<P: LlmProvider, C: Sync + 'static, O: Output> AgentBuilder<P, C, O> {
+impl<C: Sync + 'static, O: Output> AgentBuilder<C, O> {
     /// Adds a local tool.
     pub fn tool(mut self, tool: impl Tool<C> + 'static) -> Self {
         self.tools = self.tools.with(tool);
@@ -89,7 +89,7 @@ impl<P: LlmProvider, C: Sync + 'static, O: Output> AgentBuilder<P, C, O> {
 
     /// Makes the agent answer with `T`, such as [`Json`](crate::Json) of a
     /// type, instead of plain text.
-    pub fn output<T: Output>(self) -> AgentBuilder<P, C, T> {
+    pub fn output<T: Output>(self) -> AgentBuilder<C, T> {
         let agent = self.agent;
         AgentBuilder {
             agent: Agent {
@@ -111,7 +111,7 @@ impl<P: LlmProvider, C: Sync + 'static, O: Output> AgentBuilder<P, C, O> {
     /// Lists the tools of the toolsets and creates the agent.
     ///
     /// On failure the toolsets are closed.
-    pub async fn build(self) -> Result<Agent<P, C, O>> {
+    pub async fn build(self) -> Result<Agent<C, O>> {
         let mut agent = self.agent;
         agent.toolsets.insert(0, Box::new(self.tools));
         match collect_tools(&agent.toolsets).await {

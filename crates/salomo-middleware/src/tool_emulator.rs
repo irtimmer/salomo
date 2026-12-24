@@ -5,7 +5,7 @@ use std::fmt::{self, Write};
 
 use async_trait::async_trait;
 use salomo_core::{Error, Middleware, Result, RunContext, ToolCallRequest, ToolNext, ToolResult};
-use salomo_llm::{ChatModel, CompletionOptions, FunctionCall, LlmProvider, Message, Tool};
+use salomo_llm::{ChatModel, CompletionOptions, FunctionCall, Message, Tool};
 
 const SYSTEM_PROMPT: &str = "\
 You emulate a tool that is called by an AI agent. Given the tool definition, the conversation \
@@ -22,15 +22,15 @@ Reply with the raw tool output only, without explanations or markdown fences.";
 /// Middlewares added after this one do not see the emulated calls: add those
 /// that log or approve calls before it. Calls made in the same reply are
 /// emulated at the same time, without knowing each other's results.
-pub struct ToolEmulator<P: LlmProvider> {
-    model: ChatModel<P>,
+pub struct ToolEmulator {
+    model: ChatModel,
     tools: Option<HashSet<String>>,
     system: String,
 }
 
-impl<P: LlmProvider> ToolEmulator<P> {
+impl ToolEmulator {
     /// Emulates all tools with `model`, which can differ from the agent's.
-    pub fn new(model: ChatModel<P>) -> Self {
+    pub fn new(model: ChatModel) -> Self {
         Self {
             model,
             tools: None,
@@ -58,7 +58,7 @@ impl<P: LlmProvider> ToolEmulator<P> {
 }
 
 #[async_trait]
-impl<C: Sync, P: LlmProvider> Middleware<C> for ToolEmulator<P> {
+impl<C: Sync> Middleware<C> for ToolEmulator {
     async fn wrap_tool_call(
         &self,
         request: ToolCallRequest<'_>,

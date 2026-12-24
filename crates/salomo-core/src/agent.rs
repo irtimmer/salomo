@@ -11,8 +11,8 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use salomo_llm::{
-    ChatCompletion, ChatModel, Choice, CompletionOptions, Delta, LlmProvider, Message,
-    ResponseFormat, Tool, ToolCall, Usage,
+    ChatCompletion, ChatModel, Choice, CompletionOptions, Delta, Message, ResponseFormat, Tool,
+    ToolCall, Usage,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -88,8 +88,8 @@ pub enum Event<'a> {
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
 /// An agent answering with `O`: plain text by default, see [`AgentBuilder::output`].
-pub struct Agent<P: LlmProvider, C: Sync = (), O = String> {
-    model: ChatModel<P>,
+pub struct Agent<C: Sync = (), O = String> {
+    model: ChatModel,
     system_prompt: Option<Message>,
     toolsets: Vec<Box<dyn ToolSet<C>>>,
     tools: Vec<Tool>,
@@ -101,7 +101,7 @@ pub struct Agent<P: LlmProvider, C: Sync = (), O = String> {
     output: PhantomData<fn() -> O>,
 }
 
-impl<P: LlmProvider, C: Sync> Agent<P, C> {
+impl<C: Sync> Agent<C> {
     /// Starts building an agent, by default without tools and answering in
     /// plain text.
     ///
@@ -112,12 +112,12 @@ impl<P: LlmProvider, C: Sync> Agent<P, C> {
     ///     .build()
     ///     .await?;
     /// ```
-    pub fn builder(model: ChatModel<P>) -> AgentBuilder<P, C> {
+    pub fn builder(model: ChatModel) -> AgentBuilder<C> {
         AgentBuilder::new(model)
     }
 }
 
-impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
+impl<C: Sync, O: Output> Agent<C, O> {
     /// The tools of the toolsets, as offered to the model.
     pub fn tools(&self) -> &[Tool] {
         &self.tools
@@ -298,13 +298,13 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
 }
 
 /// The tools of an agent, reporting when they start.
-struct AgentTools<'a, 'e, P: LlmProvider, C: Sync, O> {
-    agent: &'a Agent<P, C, O>,
+struct AgentTools<'a, 'e, C: Sync, O> {
+    agent: &'a Agent<C, O>,
     events: &'a Events<'e>,
 }
 
 #[async_trait]
-impl<P: LlmProvider, C: Sync, O: Output> ToolEndpoint<C> for AgentTools<'_, '_, P, C, O> {
+impl<C: Sync, O: Output> ToolEndpoint<C> for AgentTools<'_, '_, C, O> {
     /// Errors are reported back to the model so it can correct itself.
     async fn call_tool(&self, request: ToolCallRequest<'_>, ctx: &C) -> ToolResult {
         let function = &request.call.function;
@@ -358,8 +358,8 @@ struct Changed {
 }
 
 /// One model call of a run.
-struct ModelCall<'a, 'e, P: LlmProvider> {
-    model: &'a ChatModel<P>,
+struct ModelCall<'a, 'e> {
+    model: &'a ChatModel,
     /// The request as made by the agent.
     request: ModelRequest<'a>,
     events: &'a Events<'e>,
@@ -368,7 +368,7 @@ struct ModelCall<'a, 'e, P: LlmProvider> {
 }
 
 #[async_trait]
-impl<P: LlmProvider> ModelEndpoint for ModelCall<'_, '_, P> {
+impl ModelEndpoint for ModelCall<'_, '_> {
     async fn call_model(&self, request: ModelRequest<'_>) -> Result<ChatCompletion> {
         // Only copy what is no longer the agent's own
         let same_messages = std::ptr::eq(request.messages, self.request.messages);
@@ -401,7 +401,7 @@ impl<P: LlmProvider> ModelEndpoint for ModelCall<'_, '_, P> {
     }
 }
 
-impl<P: LlmProvider> ModelCall<'_, '_, P> {
+impl ModelCall<'_, '_> {
     /// Streams a completion, reporting the deltas of its first choice.
     async fn stream(
         &self,

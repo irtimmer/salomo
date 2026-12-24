@@ -6,6 +6,7 @@ mod wire;
 use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use async_trait::async_trait;
 use futures::StreamExt;
 use reqwest::header::HeaderName;
 use serde_json::{Map, Value, json};
@@ -149,6 +150,7 @@ impl GeminiProvider {
     }
 }
 
+#[async_trait]
 impl LlmProvider for GeminiProvider {
     async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
         let response = self.post(request, "generateContent").await?;

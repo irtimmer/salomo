@@ -1,5 +1,7 @@
 //! Models bound to a provider.
 
+use std::sync::Arc;
+
 use serde_json::Value;
 
 use crate::Result;
@@ -23,14 +25,16 @@ pub struct CompletionOptions<'a> {
     pub logprobs: bool,
 }
 
-pub struct ChatModel<P: LlmProvider> {
-    provider: P,
+/// A model of a provider, which can be shared with other models.
+#[derive(Clone)]
+pub struct ChatModel {
+    provider: Arc<dyn LlmProvider>,
     model: String,
     settings: ModelSettings,
 }
 
-impl<P: LlmProvider> ChatModel<P> {
-    pub fn new(provider: P, model: impl Into<String>) -> Self {
+impl ChatModel {
+    pub fn new(provider: Arc<dyn LlmProvider>, model: impl Into<String>) -> Self {
         Self {
             provider,
             model: model.into(),
@@ -109,14 +113,15 @@ impl<P: LlmProvider> ChatModel<P> {
 }
 
 /// A model answering questions about a state with probabilities.
-pub struct DecisionModel<P: DecisionProvider> {
-    provider: P,
+#[derive(Clone)]
+pub struct DecisionModel {
+    provider: Arc<dyn DecisionProvider>,
     model: Option<String>,
 }
 
-impl<P: DecisionProvider> DecisionModel<P> {
+impl DecisionModel {
     /// Without a `model` the server decides which one answers.
-    pub fn new(provider: P, model: Option<String>) -> Self {
+    pub fn new(provider: Arc<dyn DecisionProvider>, model: Option<String>) -> Self {
         Self { provider, model }
     }
 

@@ -1,3 +1,4 @@
+use async_trait::async_trait;
 use futures::{StreamExt, stream};
 use serde_json::{Value, json};
 
@@ -56,6 +57,7 @@ impl LlamaCppProvider {
     }
 }
 
+#[async_trait]
 impl LlmProvider for LlamaCppProvider {
     async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
         let mut completion = self.inner.completion(request).await?;
@@ -90,6 +92,7 @@ impl LlmProvider for LlamaCppProvider {
     }
 }
 
+#[async_trait]
 impl DecisionProvider for LlamaCppProvider {
     async fn decide(&self, request: &DecisionRequest) -> Result<DecisionResponse> {
         let response = self.inner.http.post("systemone", request).await?;

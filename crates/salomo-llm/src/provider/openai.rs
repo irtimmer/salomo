@@ -1,5 +1,6 @@
 use std::future::ready;
 
+use async_trait::async_trait;
 use futures::StreamExt;
 use reqwest::header::{AUTHORIZATION, HeaderName};
 use serde::Serialize;
@@ -52,6 +53,7 @@ struct StreamOptions {
     include_usage: bool,
 }
 
+#[async_trait]
 impl LlmProvider for OpenAIProvider {
     async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
         let response = self.http.post("chat/completions", request).await?;

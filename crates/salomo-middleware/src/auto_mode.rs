@@ -4,7 +4,7 @@ use std::collections::HashSet;
 
 use async_trait::async_trait;
 use salomo_core::{Error, Middleware, Result, RunContext, ToolCallRequest, ToolNext, ToolResult};
-use salomo_llm::{Answer, DecisionModel, DecisionProvider, Message, NoulCriteria, Question};
+use salomo_llm::{Answer, DecisionModel, Message, NoulCriteria, Question};
 use serde_json::{Value, json};
 
 const QUESTION: &str = "is_risky";
@@ -35,8 +35,8 @@ const SAFE: &str = "Execution is low risk, reversible, and clearly authorized by
 ///
 /// Middlewares added after this one only see the calls that were allowed. If
 /// they change a call, the changed call is not judged again.
-pub struct AutoMode<P: DecisionProvider> {
-    model: DecisionModel<P>,
+pub struct AutoMode {
+    model: DecisionModel,
     tools: Option<HashSet<String>>,
     instructions: String,
     criteria: Option<NoulCriteria>,
@@ -44,9 +44,9 @@ pub struct AutoMode<P: DecisionProvider> {
     max_messages: usize,
 }
 
-impl<P: DecisionProvider> AutoMode<P> {
+impl AutoMode {
     /// Judges the calls of all tools, blocking from a probability of 0.5.
-    pub fn new(model: DecisionModel<P>) -> Self {
+    pub fn new(model: DecisionModel) -> Self {
         Self {
             model,
             tools: None,
@@ -111,7 +111,7 @@ impl<P: DecisionProvider> AutoMode<P> {
 }
 
 #[async_trait]
-impl<C: Sync, P: DecisionProvider> Middleware<C> for AutoMode<P> {
+impl<C: Sync> Middleware<C> for AutoMode {
     async fn wrap_tool_call(
         &self,
         request: ToolCallRequest<'_>,

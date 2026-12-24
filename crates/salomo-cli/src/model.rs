@@ -4,7 +4,7 @@ use std::fmt;
 use std::str::FromStr;
 
 use clap::Args;
-use salomo_llm::{BoxProvider, ChatModel, MixtureModel, ProviderKind};
+use salomo_llm::{ChatModel, MixtureModel, ProviderKind};
 
 /// A model as `<provider>/<model>`, e.g. `openai/gpt-4o` or `llamacpp/qwen`.
 ///
@@ -18,7 +18,7 @@ pub struct ModelSpec {
 
 impl ModelSpec {
     /// Creates the provider from the environment and binds the model to it.
-    pub fn chat_model(&self) -> salomo_llm::Result<ChatModel<BoxProvider>> {
+    pub fn chat_model(&self) -> salomo_llm::Result<ChatModel> {
         let provider = self.provider.provider_from_env()?;
         Ok(ChatModel::new(provider, self.model.clone()))
     }
@@ -43,7 +43,7 @@ pub struct ModelArgs {
 
 impl ModelArgs {
     /// The model, which answers alone if there are no proposers.
-    pub fn chat_model(&self) -> salomo_llm::Result<ChatModel<MixtureModel<BoxProvider>>> {
+    pub fn chat_model(&self) -> salomo_llm::Result<ChatModel> {
         let mut mixture = MixtureModel::new(self.model.chat_model()?).rounds(self.rounds);
         for proposer in &self.moa {
             mixture = mixture.proposer(proposer.chat_model()?);

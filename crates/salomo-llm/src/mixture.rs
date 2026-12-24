@@ -1,7 +1,9 @@
 //! Mixture of agents on the level of a single model call.
 
 use std::fmt::Write;
+use std::sync::Arc;
 
+use async_trait::async_trait;
 use futures::TryStreamExt;
 use futures::future::join_all;
 
@@ -41,16 +43,16 @@ If calling a tool is the best next step, make that tool call yourself; the propo
 /// let mixture = MixtureModel::new(aggregator).proposer(a).proposer(b);
 /// let agent = Agent::builder(mixture.into()).build().await?;
 /// ```
-pub struct MixtureModel<P: LlmProvider> {
-    aggregator: ChatModel<P>,
-    proposers: Vec<ChatModel<P>>,
+pub struct MixtureModel {
+    aggregator: ChatModel,
+    proposers: Vec<ChatModel>,
     rounds: usize,
     refine_prompt: String,
     aggregate_prompt: String,
 }
 
-impl<P: LlmProvider> MixtureModel<P> {
-    pub fn new(aggregator: ChatModel<P>) -> Self {
+impl MixtureModel {
+    pub fn new(aggregator: ChatModel) -> Self {
         Self {
             aggregator,
             proposers: Vec::new(),
@@ -61,7 +63,7 @@ impl<P: LlmProvider> MixtureModel<P> {
     }
 
     /// Adds a proposer.
-    pub fn proposer(mut self, model: ChatModel<P>) -> Self {
+    pub fn proposer(mut self, model: ChatModel) -> Self {
         self.proposers.push(model);
         self
     }
@@ -137,7 +139,8 @@ impl<P: LlmProvider> MixtureModel<P> {
     }
 }
 
-impl<P: LlmProvider> LlmProvider for MixtureModel<P> {
+#[async_trait]
+impl LlmProvider for MixtureModel {
     async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
         let (request, usage) = self.propose(request).await?;
         let mut completion = self.aggregator.send(request).await?;
@@ -162,9 +165,9 @@ impl<P: LlmProvider> LlmProvider for MixtureModel<P> {
 }
 
 /// The models of the mixture have their own names, so it is just "mixture".
-impl<P: LlmProvider> From<MixtureModel<P>> for ChatModel<MixtureModel<P>> {
-    fn from(mixture: MixtureModel<P>) -> Self {
-        Self::new(mixture, "mixture")
+impl From<MixtureModel> for ChatModel {
+    fn from(mixture: MixtureModel) -> Self {
+        Self::new(Arc::new(mixture), "mixture")
     }
 }
 

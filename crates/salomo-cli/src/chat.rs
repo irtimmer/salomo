@@ -4,7 +4,7 @@ use console::style;
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
 use salomo_core::{Agent, Conversation, Output};
-use salomo_llm::{LlmProvider, Message};
+use salomo_llm::Message;
 use tokio::signal::ctrl_c;
 
 use crate::render::{Renderer, StreamPrinter, render_tools};
@@ -16,17 +16,12 @@ use crate::render::{Renderer, StreamPrinter, render_tools};
 /// `conversation` is the one to continue, e.g. with only a system message.
 /// Agent errors are shown; only errors reading the input end the chat. A failed
 /// or stopped turn is dropped from the conversation.
-pub async fn chat<P, C, O>(
-    agent: &Agent<P, C, O>,
+pub async fn chat<C: Sync, O: Output>(
+    agent: &Agent<C, O>,
     ctx: &C,
     conversation: &mut Conversation,
     renderer: &Renderer,
-) -> Result<(), ReadlineError>
-where
-    P: LlmProvider,
-    C: Sync,
-    O: Output,
-{
+) -> Result<(), ReadlineError> {
     let mut editor = DefaultEditor::new()?;
 
     loop {
@@ -70,17 +65,12 @@ where
 
 /// Runs `agent` once on `conversation`, printing what `renderer` shows of its
 /// replies and tool results as they come in, and the token usage. Returns the output of the run.
-pub async fn ask<P, C, O>(
-    agent: &Agent<P, C, O>,
+pub async fn ask<C: Sync, O: Output>(
+    agent: &Agent<C, O>,
     ctx: &C,
     conversation: &mut Conversation,
     renderer: &Renderer,
-) -> salomo_core::Result<O>
-where
-    P: LlmProvider,
-    C: Sync,
-    O: Output,
-{
+) -> salomo_core::Result<O> {
     let mut printer = StreamPrinter::new(renderer);
     let response = agent
         .invoke_streaming(conversation, ctx, |event| printer.on_event(event))
