@@ -115,11 +115,10 @@ impl<P: LlmProvider, C: Sync + 'static, O: Output> AgentBuilder<P, C, O> {
         let mut agent = self.agent;
         agent.toolsets.insert(0, Box::new(self.tools));
         match collect_tools(&agent.toolsets).await {
-            Ok((tools, routes)) => Ok(Agent {
-                tools,
-                routes,
-                ..agent
-            }),
+            Ok(found) => {
+                (agent.tools, agent.routes) = found;
+                Ok(agent)
+            }
             Err(e) => {
                 close_all(&mut agent.toolsets).await;
                 Err(e)

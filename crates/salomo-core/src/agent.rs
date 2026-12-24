@@ -177,17 +177,18 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
         let changed = !std::ptr::eq(&*input, messages.as_slice());
         let changed = changed.then(|| input.into_owned());
 
-        let mut guard = RunMessages::new(messages, changed, self.system_prompt.clone());
+        let run = RunMessages::new(messages, changed, self.system_prompt.clone());
         let events = Events(on_event.map(Mutex::new));
-        let (output, usage) = self.run(guard.all(), &mut ctx, &events).await?;
+        let (output, usage) = self.run(run.messages, &mut ctx, &events).await?;
 
         for middleware in self.middlewares.iter().rev() {
-            let result = middleware.after_agent(guard.added(), &ctx).await;
+            let result = middleware.after_agent(run.added(), &ctx).await;
             result.map_err(Error::Middleware)?;
         }
 
+        let start = run.commit();
         Ok(Response {
-            messages: guard.commit(),
+            messages: &messages[start..],
             output,
             usage,
         })
@@ -221,7 +222,8 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
             if let Some(reply_usage) = completion.usage.take() {
                 *usage.get_or_insert_default() += reply_usage;
             }
-            let choice = first_choice(completion)?;
+            let choice = completion.choices.into_iter().next();
+            let choice = choice.ok_or(Error::NoChoices)?;
             let changed = call.changed.into_inner();
             let changed = changed.unwrap_or_else(PoisonError::into_inner);
             let mut changed = changed.unwrap_or_default();
@@ -246,40 +248,52 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
             // The calls were made against the request as changed by the middlewares
             let conversation = changed.messages.as_deref().unwrap_or(messages);
             let tools = changed.tools.as_deref().unwrap_or(&self.tools);
-            let endpoint = &AgentTools {
-                agent: self,
-                events,
-            };
-            let mut pending: FuturesUnordered<_> = calls
-                .iter()
-                .enumerate()
-                .map(|(index, call)| async move {
-                    let request = ToolCallRequest {
-                        call,
-                        tool: tools.iter().find(|t| t.function.name == call.function.name),
-                        messages: conversation,
-                    };
-                    let next = ToolNext::new(&self.middlewares, endpoint);
-                    let result = next.run(request, ctx).await?;
-                    Ok::<_, Error>((index, Message::tool(&call.id, result.into_message())))
-                })
-                .collect();
-
-            // Reported as soon as each tool finishes, but added afterwards:
-            // the running calls borrow the conversation. Kept in the order of the
-            // calls, as some chat templates leave out the call ID, so the model
-            // can only match the results by their position
-            let mut results = BTreeMap::new();
-            while let Some(result) = pending.next().await {
-                let (index, message) = result?;
-                events.emit(Event::ToolResult(&message));
-                results.insert(index, message);
-            }
-            drop(pending);
-            messages.extend(results.into_values());
+            let results = self.call_tools(calls, conversation, tools, ctx, events);
+            messages.extend(results.await?);
         }
 
         Err(Error::MaxIterations(self.max_iterations))
+    }
+
+    /// Runs the calls of one reply at the same time, reporting each result as
+    /// soon as its tool finishes.
+    ///
+    /// The results are returned in the order of the calls: some chat templates
+    /// leave out the call ID, so the model can only match them by position.
+    async fn call_tools(
+        &self,
+        calls: &[ToolCall],
+        messages: &[Message],
+        tools: &[Tool],
+        ctx: &RunContext<'_, C>,
+        events: &Events<'_>,
+    ) -> Result<Vec<Message>> {
+        let endpoint = &AgentTools {
+            agent: self,
+            events,
+        };
+        let mut pending: FuturesUnordered<_> = calls
+            .iter()
+            .enumerate()
+            .map(|(index, call)| async move {
+                let request = ToolCallRequest {
+                    call,
+                    tool: tools.iter().find(|t| t.function.name == call.function.name),
+                    messages,
+                };
+                let next = ToolNext::new(&self.middlewares, endpoint);
+                let result = next.run(request, ctx).await?;
+                Ok::<_, Error>((index, Message::tool(&call.id, result.into_message())))
+            })
+            .collect();
+
+        let mut results = BTreeMap::new();
+        while let Some(result) = pending.next().await {
+            let (index, message) = result?;
+            events.emit(Event::ToolResult(&message));
+            results.insert(index, message);
+        }
+        Ok(results.into_values().collect())
     }
 }
 
@@ -444,21 +458,18 @@ async fn close_all<C: Sync>(toolsets: &mut [Box<dyn ToolSet<C>>]) {
     }
 }
 
-fn first_choice(completion: ChatCompletion) -> Result<Choice> {
-    let choice = completion.choices.into_iter().next();
-    choice.ok_or(Error::NoChoices)
-}
-
 /// The messages during a run, headed by the system prompt.
 ///
-/// Unless committed, dropping it restores the messages from before the run.
+/// Dropping it removes the prompt and, unless committed, restores the messages
+/// from before the run.
 struct RunMessages<'m> {
-    messages: Option<&'m mut Vec<Message>>,
+    messages: &'m mut Vec<Message>,
     /// Those from before the run, if replaced by changed ones.
     original: Option<Vec<Message>>,
     has_prompt: bool,
-    /// Where the messages added by the run start.
+    /// Where the messages added by the run start, not counting the prompt.
     start: usize,
+    committed: bool,
 }
 
 impl<'m> RunMessages<'m> {
@@ -468,47 +479,40 @@ impl<'m> RunMessages<'m> {
         system_prompt: Option<Message>,
     ) -> Self {
         let original = changed.map(|changed| std::mem::replace(messages, changed));
+        let start = messages.len();
         let has_prompt = system_prompt.is_some();
         messages.splice(..0, system_prompt);
         Self {
-            start: messages.len(),
-            messages: Some(messages),
+            messages,
             original,
             has_prompt,
+            start,
+            committed: false,
         }
     }
 
-    fn all(&mut self) -> &mut Vec<Message> {
-        self.messages.as_deref_mut().expect("not committed")
+    fn added(&self) -> &[Message] {
+        &self.messages[self.start + usize::from(self.has_prompt)..]
     }
 
-    fn added(&mut self) -> &[Message] {
-        let start = self.start;
-        &self.all()[start..]
-    }
-
-    /// Keeps the messages added by the run, and returns them.
-    fn commit(mut self) -> &'m [Message] {
-        let messages = self.messages.take().expect("not committed");
-        if self.has_prompt {
-            messages.remove(0);
-        }
-        &messages[self.start - usize::from(self.has_prompt)..]
+    /// Keeps the messages added by the run, and returns where they start.
+    fn commit(mut self) -> usize {
+        self.committed = true;
+        self.start
     }
 }
 
 impl Drop for RunMessages<'_> {
     fn drop(&mut self) {
-        let Some(messages) = self.messages.take() else {
-            return;
-        };
-        if let Some(original) = self.original.take() {
-            *messages = original;
+        if self.has_prompt {
+            self.messages.remove(0);
+        }
+        if self.committed {
             return;
         }
-        messages.truncate(self.start);
-        if self.has_prompt {
-            messages.remove(0);
+        match self.original.take() {
+            Some(original) => *self.messages = original,
+            None => self.messages.truncate(self.start),
         }
     }
 }
