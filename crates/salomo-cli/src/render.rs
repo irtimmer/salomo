@@ -316,13 +316,16 @@ impl Progress {
 /// the tools that are running.
 ///
 /// Pass its [`on_event`](StreamPrinter::on_event) to
-/// [`Agent::invoke_streaming`](salomo_core::Agent::invoke_streaming); the live
-/// area is cleared when the printer is dropped.
+/// [`Agent::invoke_streaming`](salomo_core::Agent::invoke_streaming). When the
+/// printer is dropped, the live area is cleared and a message that was not
+/// completed is printed as far as it came.
 pub struct StreamPrinter<'r> {
     renderer: &'r Renderer,
     bar: ProgressBar,
     progress: Progress,
     timings: Timings,
+    /// The message being streamed, as rendered so far.
+    partial: String,
     /// The calls without a result yet.
     running: Vec<ToolCall>,
 }
@@ -334,12 +337,13 @@ impl<'r> StreamPrinter<'r> {
             bar: ProgressBar::new_spinner(),
             progress: Progress::new(),
             timings: Timings::default(),
+            partial: String::new(),
             running: Vec::new(),
         };
         let style = ProgressStyle::with_template("{prefix}{spinner} {msg}");
         live.bar.set_style(style.expect("the template is valid"));
         live.bar.enable_steady_tick(Duration::from_millis(100));
-        live.update("");
+        live.update();
         live
     }
 
@@ -348,8 +352,9 @@ impl<'r> StreamPrinter<'r> {
         self.timings
     }
 
-    /// Shows `text` with the status below it.
-    fn update(&self, text: &str) {
+    /// Shows the message being streamed with the status below it.
+    fn update(&self) {
+        let text = &self.partial;
         let mut status = String::new();
         if !self.running.is_empty() {
             let names = self.running.iter().map(|call| &*call.function.name);
@@ -382,7 +387,8 @@ impl<'r> StreamPrinter<'r> {
         match event {
             Event::Delta { delta, partial } => {
                 self.progress.add(delta);
-                self.update(&self.renderer.render_choice(partial));
+                self.partial = self.renderer.render_choice(partial);
+                self.update();
             }
             Event::Reply(choice) => {
                 if let Some((first, last)) = self.progress.received {
@@ -407,13 +413,15 @@ impl<'r> StreamPrinter<'r> {
     /// tool result, so its time starts here.
     fn print(&mut self, rendered: &str) {
         self.progress = Progress::new();
+        self.partial.clear();
         self.bar.suspend(|| print!("{rendered}"));
-        self.update("");
+        self.update();
     }
 }
 
 impl Drop for StreamPrinter<'_> {
     fn drop(&mut self) {
         self.bar.finish_and_clear();
+        print!("{}", self.partial);
     }
 }

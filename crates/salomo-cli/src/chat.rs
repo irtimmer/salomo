@@ -5,15 +5,17 @@ use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
 use salomo_core::{Agent, Conversation, Output};
 use salomo_llm::{LlmProvider, Message};
+use tokio::signal::ctrl_c;
 
 use crate::render::{Renderer, StreamPrinter, render_tools};
 
 /// Chats with `agent` until the user types `/exit` or `/quit`, or ends the
-/// input with Ctrl-D or Ctrl-C. `/tools` lists the tools of the agent.
+/// input with Ctrl-D or Ctrl-C. `/tools` lists the tools of the agent. While
+/// the agent answers, Ctrl-C stops it instead.
 ///
 /// `conversation` is the one to continue, e.g. with only a system message.
-/// Agent errors are shown and drop the failed turn; only errors reading the
-/// input end the chat.
+/// Agent errors are shown; only errors reading the input end the chat. A failed
+/// or stopped turn is dropped from the conversation.
 pub async fn chat<P, C, O>(
     agent: &Agent<P, C, O>,
     ctx: &C,
@@ -47,9 +49,21 @@ where
         }
 
         conversation.messages.push(Message::user(text));
-        if let Err(e) = ask(agent, ctx, conversation, renderer).await {
+        let answered = tokio::select! {
+            result = ask(agent, ctx, conversation, renderer) => match result {
+                Ok(_) => true,
+                Err(e) => {
+                    print_error(&e);
+                    false
+                }
+            },
+            Ok(()) = ctrl_c() => {
+                println!("{}", style("Stopped").dim());
+                false
+            }
+        };
+        if !answered {
             conversation.messages.pop();
-            print_error(&e);
         }
     }
 }
