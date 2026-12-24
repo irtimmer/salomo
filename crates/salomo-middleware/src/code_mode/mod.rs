@@ -324,7 +324,7 @@ impl CodeMode {
 impl<C: Sync> Middleware<C> for CodeMode {
     async fn wrap_model(
         &self,
-        request: ModelRequest<'_>,
+        mut request: ModelRequest<'_>,
         ctx: &RunContext<'_, C>,
         next: ModelNext<'_, C>,
     ) -> Result<ChatCompletion> {
@@ -340,10 +340,7 @@ impl<C: Sync> Middleware<C> for CodeMode {
         }
 
         tools.push(self.code_tool(ctx, selected).tool.clone());
-        let request = ModelRequest {
-            tools: &tools.into(),
-            ..request
-        };
+        request.tools = tools.into();
         next.run(request, ctx).await
     }
 

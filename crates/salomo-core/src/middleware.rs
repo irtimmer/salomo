@@ -11,10 +11,10 @@ use crate::agent::Result;
 use crate::run::RunContext;
 use crate::tools::{BoxError, ToolResult};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone)]
 pub struct ModelRequest<'a> {
-    pub messages: &'a [Arc<Message>],
-    pub tools: &'a Arc<[Tool]>,
+    pub messages: Messages,
+    pub tools: Arc<[Tool]>,
     pub response_format: Option<&'a ResponseFormat>,
     /// How to generate the reply: the settings of the agent's model, unless
     /// changed by a middleware. What is not set still comes from the model.
@@ -44,12 +44,12 @@ pub struct ToolCallRequest<'a> {
 /// run in [`RunContext::state`], and what the next runs of the conversation need
 /// in [`RunContext::conversation_state`].
 ///
-/// To change a request, pass on a new one borrowing the changed data:
+/// A request can be changed before passing it on, without changing the
+/// conversation:
 ///
 /// ```ignore
-/// let mut messages = request.messages.to_vec();
-/// messages.insert(0, Message::system("Be brief.").into());
-/// next.run(ModelRequest { messages: &messages, ..request }, ctx).await
+/// request.messages.push(Message::user("Be brief."));
+/// next.run(request, ctx).await
 /// ```
 #[async_trait]
 #[allow(unused_variables)]

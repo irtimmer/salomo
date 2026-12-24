@@ -204,17 +204,16 @@ impl<C: Sync, O: Output> Agent<C, O> {
             ctx.step = step;
             let ctx = &*ctx;
             let request = ModelRequest {
-                messages,
-                tools: &self.tools,
+                messages: messages.clone(),
+                tools: self.tools.clone(),
                 response_format: self.response_format.as_ref(),
                 settings: self.model.settings(),
                 logprobs: self.logprobs,
             };
             let call = ModelCall {
                 model: &self.model,
-                request,
                 events,
-                changed: Mutex::default(),
+                last: Mutex::default(),
             };
             let next = ModelNext::new(&self.middlewares, &call);
             let mut completion = next.run(request, ctx).await?;
@@ -223,16 +222,16 @@ impl<C: Sync, O: Output> Agent<C, O> {
             }
             let choice = completion.choices.into_iter().next();
             let choice = choice.ok_or(Error::NoChoices)?;
-            let changed = call.changed.into_inner();
-            let changed = changed.unwrap_or_else(PoisonError::into_inner);
-            let mut changed = changed.unwrap_or_default();
+            // The calls are made against the request as changed by the middlewares
+            let last = call.last.into_inner();
+            let last = last.unwrap_or_else(PoisonError::into_inner);
+            let (mut seen, tools) = last.unwrap_or_else(|| (messages.clone(), self.tools.clone()));
 
             events.emit(Event::Reply(&choice));
             let reply = choice.message;
-            if let Some(messages) = &mut changed.messages {
-                messages.push(Message::from(reply.clone()));
-            }
-            messages.push(Message::from(reply.clone()));
+            let message = Arc::new(Message::from(reply.clone()));
+            seen.push(message.clone());
+            messages.push(message);
 
             let calls = reply.tool_calls.as_deref().unwrap_or_default();
             if calls.is_empty() {
@@ -244,12 +243,7 @@ impl<C: Sync, O: Output> Agent<C, O> {
                 return Ok((output, usage));
             }
 
-            // The calls were made against the request as changed by the middlewares
-            let conversation = changed.messages.as_deref().unwrap_or(messages);
-            let tools = changed.tools.as_deref().unwrap_or(&self.tools);
-            let results = self
-                .call_tools(calls, conversation, tools, ctx, events)
-                .await?;
+            let results = self.call_tools(calls, &seen, &tools, ctx, events).await?;
             messages.extend(results);
         }
 
@@ -338,44 +332,29 @@ impl Events<'_> {
     }
 }
 
-/// What the middlewares changed in the request that reached the model.
-#[derive(Default)]
-struct Changed {
-    messages: Option<Messages>,
-    tools: Option<Arc<[Tool]>>,
-}
-
 struct ModelCall<'a, 'e> {
     model: &'a ChatModel,
-    /// The request as made by the agent.
-    request: ModelRequest<'a>,
     events: &'a Events<'e>,
-    /// Of the last time the model was called; `None` before the first.
-    changed: Mutex<Option<Changed>>,
+    /// What the model got the last time it was called; `None` before the first.
+    last: Mutex<Option<(Messages, Arc<[Tool]>)>>,
 }
 
 #[async_trait]
 impl ModelEndpoint for ModelCall<'_, '_> {
     async fn call_model(&self, request: ModelRequest<'_>) -> Result<ChatCompletion> {
-        // Only copy what is no longer the agent's own
-        let same_messages = std::ptr::eq(request.messages, self.request.messages);
-        let same_tools = Arc::ptr_eq(request.tools, self.request.tools);
-        let changed = Changed {
-            messages: (!same_messages).then(|| request.messages.to_vec().into()),
-            tools: (!same_tools).then(|| request.tools.clone()),
-        };
+        let sent = (request.messages.clone(), request.tools.clone());
         let last = self
-            .changed
+            .last
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .replace(changed);
+            .replace(sent);
         if last.is_some() {
             self.events.emit(Event::Retry);
         }
 
         let options = CompletionOptions {
             settings: request.settings.clone(),
-            tools: request.tools.clone(),
+            tools: request.tools,
             response_format: request.response_format.cloned(),
             logprobs: request.logprobs.then_some(true),
             ..Default::default()
@@ -383,10 +362,7 @@ impl ModelEndpoint for ModelCall<'_, '_> {
         if self.events.is_streaming() {
             self.stream(request.messages, options).await
         } else {
-            Ok(self
-                .model
-                .completion(request.messages.iter().cloned(), options)
-                .await?)
+            Ok(self.model.completion(request.messages, options).await?)
         }
     }
 }
@@ -395,10 +371,10 @@ impl ModelCall<'_, '_> {
     /// Streams a completion, reporting the deltas of its first choice.
     async fn stream(
         &self,
-        messages: &[Arc<Message>],
+        messages: Messages,
         options: CompletionOptions,
     ) -> Result<ChatCompletion> {
-        let mut chunks = self.model.stream(messages.iter().cloned(), options).await?;
+        let mut chunks = self.model.stream(messages, options).await?;
         let mut completion: Option<ChatCompletion> = None;
         while let Some(chunk) = chunks.next().await {
             let chunk = chunk?;
