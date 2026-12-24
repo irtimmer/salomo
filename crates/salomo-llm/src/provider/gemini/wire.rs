@@ -1,3 +1,7 @@
+// This Source Code Form is subject to the terms of the Mozilla Public
+// License, v. 2.0. If a copy of the MPL was not distributed with this
+// file, You can obtain one at https://mozilla.org/MPL/2.0/.
+
 //! Gemini API types (generateContent), only the fields used by the provider.
 //!
 //! Fields are snake_case in Rust and camelCase on the wire.
