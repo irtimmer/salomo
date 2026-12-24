@@ -4,12 +4,10 @@ pub mod function;
 #[cfg(feature = "mcp")]
 pub mod mcp;
 
-use std::collections::HashMap;
 use std::fmt::Display;
 use std::future::Future;
 
 use async_trait::async_trait;
-use futures::future::BoxFuture;
 use salomo_llm as llm;
 use schemars::JsonSchema;
 use serde::Serialize;
@@ -95,78 +93,41 @@ pub trait ToolSet<C: Sync = ()>: Send + Sync {
 }
 
 /// Type-erased [`Tool`], so tools of different types can be stored together.
-trait DynTool<C>: Send + Sync {
-    fn call<'a>(
-        &'a self,
-        args: Map<String, Value>,
-        ctx: &'a C,
-    ) -> BoxFuture<'a, Result<String, BoxError>>;
+#[async_trait]
+trait DynTool<C: Sync>: Send + Sync {
+    async fn call(&self, args: Map<String, Value>, ctx: &C) -> Result<String, BoxError>;
 }
 
+#[async_trait]
 impl<C: Sync, T: Tool<C>> DynTool<C> for T {
-    fn call<'a>(
-        &'a self,
-        args: Map<String, Value>,
-        ctx: &'a C,
-    ) -> BoxFuture<'a, Result<String, BoxError>> {
-        Box::pin(async move {
-            let args = serde_json::from_value(Value::Object(args))?;
-            match serde_json::to_value(Tool::call(self, args, ctx).await?)? {
-                Value::String(s) => Ok(s),
-                value => Ok(value.to_string()),
-            }
-        })
+    async fn call(&self, args: Map<String, Value>, ctx: &C) -> Result<String, BoxError> {
+        let args = serde_json::from_value(Value::Object(args))?;
+        match serde_json::to_value(Tool::call(self, args, ctx).await?)? {
+            Value::String(s) => Ok(s),
+            value => Ok(value.to_string()),
+        }
     }
 }
 
 fn describe<C, T: Tool<C>>(tool: &T) -> llm::Tool {
-    let schema = schema::schema_for::<T::Args>(true);
+    let mut schema = schema::schema_for::<T::Args>(true);
     let description = schema::description(&schema);
-
-    let mut parameters = Map::new();
-    parameters.insert("type".into(), json!("object"));
-    parameters.insert(
-        "properties".into(),
-        schema
-            .get("properties")
-            .cloned()
-            .unwrap_or_else(|| json!({})),
-    );
-    if let Some(required) = schema.get("required") {
-        parameters.insert("required".into(), required.clone());
-    }
-
-    llm::Tool {
-        r#type: llm::FunctionType::Function,
-        function: llm::FunctionDefinition {
-            name: tool.name().to_owned(),
-            description,
-            parameters: Some(parameters),
-            strict: None,
-        },
-    }
+    schema.retain(|key, _| matches!(key.as_str(), "properties" | "required"));
+    schema.insert("type".into(), "object".into());
+    schema.entry("properties").or_insert_with(|| json!({}));
+    llm::Tool::new(tool.name(), description, schema)
 }
 
 /// A toolset of local [`Tool`]s.
-pub struct Tools<C = ()> {
-    descriptions: Vec<llm::Tool>,
-    tools: Vec<Box<dyn DynTool<C>>>,
-    index: HashMap<String, usize>,
-}
+pub struct Tools<C = ()>(Vec<(llm::Tool, Box<dyn DynTool<C>>)>);
 
 impl<C: Sync> Tools<C> {
     pub fn new() -> Self {
-        Self {
-            descriptions: Vec::new(),
-            tools: Vec::new(),
-            index: HashMap::new(),
-        }
+        Self(Vec::new())
     }
 
     pub fn with<T: Tool<C> + 'static>(mut self, tool: T) -> Self {
-        self.descriptions.push(describe(&tool));
-        self.index.insert(tool.name().to_owned(), self.tools.len());
-        self.tools.push(Box::new(tool));
+        self.0.push((describe(&tool), Box::new(tool)));
         self
     }
 }
@@ -180,12 +141,12 @@ impl<C: Sync> Default for Tools<C> {
 #[async_trait]
 impl<C: Sync> ToolSet<C> for Tools<C> {
     async fn list_tools(&self) -> Result<Vec<llm::Tool>, BoxError> {
-        Ok(self.descriptions.clone())
+        Ok(self.0.iter().map(|(tool, _)| tool.clone()).collect())
     }
 
     async fn call(&self, name: &str, args: Map<String, Value>, ctx: &C) -> ToolResult {
-        match self.index.get(name) {
-            Some(&i) => self.tools[i].call(args, ctx).await.into(),
+        match self.0.iter().find(|(tool, _)| tool.function.name == name) {
+            Some((_, tool)) => tool.call(args, ctx).await.into(),
             None => ToolResult::Failed(format!("unknown tool {name:?}")),
         }
     }
