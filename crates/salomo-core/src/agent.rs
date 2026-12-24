@@ -3,13 +3,13 @@
 mod builder;
 
 use std::borrow::Cow;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::{Mutex, PoisonError};
 
 use async_trait::async_trait;
 use futures::StreamExt;
-use futures::stream::FuturesUnordered;
+use futures::future::try_join_all;
 use salomo_llm::{
     ChatCompletion, ChatModel, Choice, CompletionOptions, Delta, Message, ResponseFormat, Tool,
     ToolCall, Usage,
@@ -272,28 +272,19 @@ impl<C: Sync, O: Output> Agent<C, O> {
             agent: self,
             events,
         };
-        let mut pending: FuturesUnordered<_> = calls
-            .iter()
-            .enumerate()
-            .map(|(index, call)| async move {
-                let request = ToolCallRequest {
-                    call,
-                    tool: tools.iter().find(|t| t.function.name == call.function.name),
-                    messages,
-                };
-                let next = ToolNext::new(&self.middlewares, endpoint);
-                let result = next.run(request, ctx).await?;
-                Ok::<_, Error>((index, Message::tool(&call.id, result.into_message())))
-            })
-            .collect();
-
-        let mut results = BTreeMap::new();
-        while let Some(result) = pending.next().await {
-            let (index, message) = result?;
+        let results = calls.iter().map(|call| async move {
+            let request = ToolCallRequest {
+                call,
+                tool: tools.iter().find(|t| t.function.name == call.function.name),
+                messages,
+            };
+            let next = ToolNext::new(&self.middlewares, endpoint);
+            let result = next.run(request, ctx).await?;
+            let message = Message::tool(&call.id, result.into_message());
             events.emit(Event::ToolResult(&message));
-            results.insert(index, message);
-        }
-        Ok(results.into_values().collect())
+            Ok(message)
+        });
+        try_join_all(results).await
     }
 }
 
