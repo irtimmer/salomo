@@ -86,10 +86,10 @@ impl<P: LlmProvider> MixtureModel<P> {
 
     /// Runs the proposers; returns the request for the aggregator and the
     /// usage so far.
-    async fn propose(
+    async fn propose<'a>(
         &self,
-        request: &ChatCompletionRequest,
-    ) -> Result<(ChatCompletionRequest, Option<Usage>)> {
+        request: &ChatCompletionRequest<'a>,
+    ) -> Result<(ChatCompletionRequest<'a>, Option<Usage>)> {
         if self.proposers.is_empty() {
             return Ok((request.clone(), None));
         }
@@ -115,7 +115,7 @@ impl<P: LlmProvider> MixtureModel<P> {
     /// The answers of the proposers that succeed, at least one.
     async fn answers(
         &self,
-        request: &ChatCompletionRequest,
+        request: &ChatCompletionRequest<'_>,
         usage: &mut Option<Usage>,
     ) -> Result<Vec<AssistantMessage>> {
         let requests = self.proposers.iter().map(|p| p.send(request.clone()));
@@ -140,14 +140,14 @@ impl<P: LlmProvider> MixtureModel<P> {
 }
 
 impl<P: LlmProvider> LlmProvider for MixtureModel<P> {
-    async fn completion(&self, request: &ChatCompletionRequest) -> Result<ChatCompletion> {
+    async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
         let (request, usage) = self.propose(request).await?;
         let mut completion = self.aggregator.send(request).await?;
         add_usage(&mut completion.usage, usage);
         Ok(completion)
     }
 
-    async fn stream(&self, request: &ChatCompletionRequest) -> Result<ChunkStream> {
+    async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {
         let (request, usage) = self.propose(request).await?;
         let chunks = self.aggregator.send_streaming(request).await?;
         let Some(usage) = usage else {
@@ -178,13 +178,14 @@ fn add_usage(total: &mut Option<Usage>, usage: Option<Usage>) {
 
 /// Adds the prompt and answers to the leading system message, as some chat
 /// templates reject a second one.
-fn with_answers(
-    mut request: ChatCompletionRequest,
+fn with_answers<'a>(
+    mut request: ChatCompletionRequest<'a>,
     prompt: &str,
     answers: &[AssistantMessage],
-) -> ChatCompletionRequest {
+) -> ChatCompletionRequest<'a> {
     let text = format!("{prompt}\n\n{}", format_answers(answers));
-    match request.messages.first_mut() {
+    let messages = request.messages.to_mut();
+    match messages.first_mut() {
         Some(Message::System { content }) => {
             let text = match &*content.text() {
                 "" => text,
@@ -192,7 +193,7 @@ fn with_answers(
             };
             *content = text.into();
         }
-        _ => request.messages.insert(0, Message::system(text)),
+        _ => messages.insert(0, Message::system(text)),
     }
     request
 }

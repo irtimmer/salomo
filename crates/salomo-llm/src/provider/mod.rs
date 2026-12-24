@@ -25,13 +25,13 @@ pub trait LlmProvider: Send + Sync {
     /// Requests a completion; `request.stream` must not be set.
     fn completion(
         &self,
-        request: &ChatCompletionRequest,
+        request: &ChatCompletionRequest<'_>,
     ) -> impl Future<Output = Result<ChatCompletion>> + Send;
 
     /// Requests a streamed completion; `request.stream` must be set.
     fn stream(
         &self,
-        request: &ChatCompletionRequest,
+        request: &ChatCompletionRequest<'_>,
     ) -> impl Future<Output = Result<ChunkStream>> + Send;
 }
 

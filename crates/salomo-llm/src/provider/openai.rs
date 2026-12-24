@@ -76,7 +76,7 @@ impl OpenAIProvider {
 }
 
 impl LlmProvider for OpenAIProvider {
-    async fn completion(&self, request: &ChatCompletionRequest) -> Result<ChatCompletion> {
+    async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
         if request.stream {
             return Err(Error::UnexpectedStream);
         }
@@ -85,7 +85,7 @@ impl LlmProvider for OpenAIProvider {
         response::parse(&response.bytes().await?)
     }
 
-    async fn stream(&self, request: &ChatCompletionRequest) -> Result<ChunkStream> {
+    async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {
         if !request.stream {
             return Err(Error::StreamNotSet);
         }

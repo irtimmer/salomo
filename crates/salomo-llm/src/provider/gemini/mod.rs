@@ -99,7 +99,7 @@ impl GeminiProvider {
 
     // Request conversion
 
-    fn convert_request(&self, request: &ChatCompletionRequest) -> GenerateContentRequest {
+    fn convert_request(&self, request: &ChatCompletionRequest<'_>) -> GenerateContentRequest {
         let system: Vec<Part> = request
             .messages
             .iter()
@@ -110,23 +110,15 @@ impl GeminiProvider {
             .flatten()
             .collect();
 
-        let tools = request
+        let function_declarations: Vec<_> = request
             .tools
-            .as_ref()
-            .filter(|t| !t.is_empty())
-            .map(|tools| {
-                let function_declarations = tools
-                    .iter()
-                    .map(|tool| FunctionDeclaration {
-                        name: tool.function.name.clone(),
-                        description: tool.function.description.clone(),
-                        parameters_json_schema: tool.function.parameters.clone(),
-                    })
-                    .collect();
-                vec![wire::Tool {
-                    function_declarations,
-                }]
-            });
+            .iter()
+            .map(|tool| FunctionDeclaration {
+                name: tool.function.name.clone(),
+                description: tool.function.description.clone(),
+                parameters_json_schema: tool.function.parameters.clone(),
+            })
+            .collect();
 
         let tool_config = request.tool_choice.as_ref().map(|choice| ToolConfig {
             function_calling_config: convert_tool_choice(choice),
@@ -158,7 +150,11 @@ impl GeminiProvider {
                 role: None,
                 parts: system,
             }),
-            tools,
+            tools: (!function_declarations.is_empty()).then(|| {
+                vec![wire::Tool {
+                    function_declarations,
+                }]
+            }),
             tool_config,
             generation_config,
         }
@@ -177,7 +173,7 @@ impl GeminiProvider {
 }
 
 impl LlmProvider for GeminiProvider {
-    async fn completion(&self, request: &ChatCompletionRequest) -> Result<ChatCompletion> {
+    async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
         if request.stream {
             return Err(Error::UnexpectedStream);
         }
@@ -194,7 +190,7 @@ impl LlmProvider for GeminiProvider {
         Ok(ChatCompletion::from_chunk(&chunk))
     }
 
-    async fn stream(&self, request: &ChatCompletionRequest) -> Result<ChunkStream> {
+    async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {
         if !request.stream {
             return Err(Error::StreamNotSet);
         }

@@ -70,7 +70,7 @@ impl LlamaCppProvider {
 }
 
 impl LlmProvider for LlamaCppProvider {
-    async fn completion(&self, request: &ChatCompletionRequest) -> Result<ChatCompletion> {
+    async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
         let mut completion = self.inner.completion(request).await?;
         if let Some(usage) = &mut completion.usage {
             let messages = completion.choices.iter().map(|c| &c.message);
@@ -83,7 +83,7 @@ impl LlmProvider for LlamaCppProvider {
         Ok(completion)
     }
 
-    async fn stream(&self, request: &ChatCompletionRequest) -> Result<ChunkStream> {
+    async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {
         let chunks = self.inner.stream(request).await?;
         let state = (chunks, self.clone(), request.model.clone(), String::new());
         let chunks = stream::unfold(state, |mut state| async move {

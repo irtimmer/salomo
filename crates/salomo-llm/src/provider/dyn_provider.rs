@@ -13,26 +13,26 @@ use crate::messages::{ChatCompletion, ChatCompletionRequest};
 pub trait DynProvider: Send + Sync {
     fn completion<'a>(
         &'a self,
-        request: &'a ChatCompletionRequest,
+        request: &'a ChatCompletionRequest<'a>,
     ) -> BoxFuture<'a, Result<ChatCompletion>>;
 
     fn stream<'a>(
         &'a self,
-        request: &'a ChatCompletionRequest,
+        request: &'a ChatCompletionRequest<'a>,
     ) -> BoxFuture<'a, Result<ChunkStream>>;
 }
 
 impl<P: LlmProvider> DynProvider for P {
     fn completion<'a>(
         &'a self,
-        request: &'a ChatCompletionRequest,
+        request: &'a ChatCompletionRequest<'a>,
     ) -> BoxFuture<'a, Result<ChatCompletion>> {
         Box::pin(LlmProvider::completion(self, request))
     }
 
     fn stream<'a>(
         &'a self,
-        request: &'a ChatCompletionRequest,
+        request: &'a ChatCompletionRequest<'a>,
     ) -> BoxFuture<'a, Result<ChunkStream>> {
         Box::pin(LlmProvider::stream(self, request))
     }
@@ -42,11 +42,11 @@ impl<P: LlmProvider> DynProvider for P {
 pub type BoxProvider = Box<dyn DynProvider>;
 
 impl LlmProvider for BoxProvider {
-    async fn completion(&self, request: &ChatCompletionRequest) -> Result<ChatCompletion> {
+    async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
         DynProvider::completion(&**self, request).await
     }
 
-    async fn stream(&self, request: &ChatCompletionRequest) -> Result<ChunkStream> {
+    async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {
         DynProvider::stream(&**self, request).await
     }
 }

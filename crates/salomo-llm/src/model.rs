@@ -71,19 +71,19 @@ impl<P: LlmProvider> ChatModel<P> {
 
     /// Sends a request made for another model to this one, with the settings of
     /// this one where the request has none.
-    pub(crate) async fn send(&self, request: ChatCompletionRequest) -> Result<ChatCompletion> {
+    pub(crate) async fn send(&self, request: ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
         self.provider.completion(&self.adopt(request)).await
     }
 
     /// As [`send`](Self::send), for a request with `stream` set.
     pub(crate) async fn send_streaming(
         &self,
-        request: ChatCompletionRequest,
+        request: ChatCompletionRequest<'_>,
     ) -> Result<ChunkStream> {
         self.provider.stream(&self.adopt(request)).await
     }
 
-    fn adopt(&self, request: ChatCompletionRequest) -> ChatCompletionRequest {
+    fn adopt<'a>(&self, request: ChatCompletionRequest<'a>) -> ChatCompletionRequest<'a> {
         ChatCompletionRequest {
             model: self.model.clone(),
             settings: request.settings.or(&self.settings),
@@ -91,24 +91,23 @@ impl<P: LlmProvider> ChatModel<P> {
         }
     }
 
-    fn request(
+    fn request<'a>(
         &self,
-        messages: &[Message],
-        options: CompletionOptions<'_>,
+        messages: &'a [Message],
+        options: CompletionOptions<'a>,
         stream: bool,
-    ) -> ChatCompletionRequest {
+    ) -> ChatCompletionRequest<'a> {
         ChatCompletionRequest {
             settings: options.settings.unwrap_or(&self.settings).clone(),
             stream,
             // Without it servers leave the usage out of the stream
             stream_options: stream.then(StreamOptions::default),
-            // some servers reject an empty tools list
-            tools: (!options.tools.is_empty()).then(|| options.tools.to_vec()),
+            tools: options.tools.into(),
             tool_choice: options.tool_choice.cloned(),
             parallel_tool_calls: options.parallel_tool_calls,
             response_format: options.response_format.cloned(),
             logprobs: options.logprobs.then_some(true),
-            ..ChatCompletionRequest::new(&self.model, messages.to_vec())
+            ..ChatCompletionRequest::new(&self.model, messages)
         }
     }
 }

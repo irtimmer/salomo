@@ -246,10 +246,12 @@ impl Default for StreamOptions {
     }
 }
 
+/// A request for a completion. The conversation and tools can be borrowed, so
+/// that they are not copied for every call.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct ChatCompletionRequest {
+pub struct ChatCompletionRequest<'a> {
     pub model: String,
-    pub messages: Vec<Message>,
+    pub messages: Cow<'a, [Message]>,
     #[serde(flatten)]
     pub settings: ModelSettings,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -260,8 +262,9 @@ pub struct ChatCompletionRequest {
     pub stream: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stream_options: Option<StreamOptions>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tools: Option<Vec<Tool>>,
+    /// Left out when empty, as some servers reject an empty list.
+    #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
+    pub tools: Cow<'a, [Tool]>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_choice: Option<ToolChoice>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -270,11 +273,11 @@ pub struct ChatCompletionRequest {
     pub response_format: Option<ResponseFormat>,
 }
 
-impl ChatCompletionRequest {
-    pub fn new(model: impl Into<String>, messages: Vec<Message>) -> Self {
+impl<'a> ChatCompletionRequest<'a> {
+    pub fn new(model: impl Into<String>, messages: impl Into<Cow<'a, [Message]>>) -> Self {
         Self {
             model: model.into(),
-            messages,
+            messages: messages.into(),
             ..Default::default()
         }
     }
