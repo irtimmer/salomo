@@ -20,88 +20,17 @@ const KEYWORDS: &[&str] = &[
 
 /// Names that generated ones must not hide: the soft keywords, the builtins,
 /// and what the stubs and most scripts import.
+#[rustfmt::skip]
 const RESERVED: &[&str] = &[
-    "_",
-    "case",
-    "match",
-    "type",
-    "Any",
-    "Literal",
-    "NotRequired",
-    "TypedDict",
-    "asyncio",
-    "abs",
-    "all",
-    "any",
-    "ascii",
-    "bin",
-    "bool",
-    "bytearray",
-    "bytes",
-    "callable",
-    "chr",
-    "classmethod",
-    "compile",
-    "complex",
-    "delattr",
-    "dict",
-    "dir",
-    "divmod",
-    "enumerate",
-    "eval",
-    "exec",
-    "filter",
-    "float",
-    "format",
-    "frozenset",
-    "getattr",
-    "globals",
-    "hasattr",
-    "hash",
-    "help",
-    "hex",
-    "id",
-    "input",
-    "int",
-    "isinstance",
-    "issubclass",
-    "iter",
-    "len",
-    "list",
-    "locals",
-    "map",
-    "max",
-    "memoryview",
-    "min",
-    "next",
-    "object",
-    "oct",
-    "open",
-    "ord",
-    "pow",
-    "print",
-    "property",
-    "range",
-    "repr",
-    "reversed",
-    "round",
-    "set",
-    "setattr",
-    "slice",
-    "sorted",
-    "staticmethod",
-    "str",
-    "sum",
-    "super",
-    "tuple",
-    "vars",
-    "zip",
-    "Exception",
-    "KeyError",
-    "RuntimeError",
-    "TimeoutError",
-    "TypeError",
-    "ValueError",
+    "_", "case", "match", "type", "Any", "Literal", "NotRequired", "TypedDict", "asyncio",
+    "abs", "all", "any", "ascii", "bin", "bool", "bytearray", "bytes", "callable", "chr",
+    "classmethod", "compile", "complex", "delattr", "dict", "dir", "divmod", "enumerate",
+    "eval", "exec", "filter", "float", "format", "frozenset", "getattr", "globals", "hasattr",
+    "hash", "help", "hex", "id", "input", "int", "isinstance", "issubclass", "iter", "len",
+    "list", "locals", "map", "max", "memoryview", "min", "next", "object", "oct", "open",
+    "ord", "pow", "print", "property", "range", "repr", "reversed", "round", "set", "setattr",
+    "slice", "sorted", "staticmethod", "str", "sum", "super", "tuple", "vars", "zip",
+    "Exception", "KeyError", "RuntimeError", "TimeoutError", "TypeError", "ValueError",
     "Warning",
 ];
 
@@ -454,8 +383,7 @@ struct Names(HashSet<String>);
 impl Names {
     /// Makes a valid Python identifier of `name` that is not in use yet.
     fn unique(&mut self, name: &str) -> String {
-        let valid = |c: char| c.is_alphabetic() || c.is_ascii_digit() || c == '_';
-        let mut base = name.replace(|c| !valid(c), "_");
+        let mut base = name.replace(|c| !in_identifier(c), "_");
         if base.is_empty() || base.starts_with(|c: char| c.is_ascii_digit()) {
             base.insert(0, '_');
         }
@@ -473,12 +401,15 @@ impl Names {
     }
 }
 
+fn in_identifier(c: char) -> bool {
+    c.is_alphabetic() || c.is_ascii_digit() || c == '_'
+}
+
 fn is_identifier(name: &str) -> bool {
     !KEYWORDS.contains(&name)
-        && name.starts_with(|c: char| c.is_alphabetic() || c == '_')
-        && name
-            .chars()
-            .all(|c| c.is_alphabetic() || c.is_ascii_digit() || c == '_')
+        && !name.is_empty()
+        && !name.starts_with(|c: char| c.is_ascii_digit())
+        && name.chars().all(in_identifier)
 }
 
 fn camel(name: &str) -> String {

@@ -22,14 +22,14 @@ use salomo_core::{
     Error, Middleware, ModelNext, ModelRequest, Result, RunContext, ToolCallRequest, ToolNext,
     ToolResult,
 };
-use salomo_llm::{ChatCompletion, FunctionCall, FunctionDefinition, FunctionType, Tool, ToolCall};
-use serde_json::{Value, json};
+use salomo_llm::{ChatCompletion, FunctionCall, FunctionType, Tool, ToolCall};
+use serde_json::{Map, Value, json};
 
 pub use monty_pool::{Pool, PoolConfig};
 pub use monty_types::ResourceLimits;
 
 use sandbox::Stop;
-use stubs::Stubs;
+use stubs::{Function, Stubs};
 
 const TOOL_NAME: &str = "execute_python";
 
@@ -164,23 +164,14 @@ impl CodeMode {
             Some(code_tool) if code_tool.tools == tools => code_tool.clone(),
             _ => {
                 let stubs = Stubs::new(&tools);
-                let tool = Tool {
-                    r#type: FunctionType::Function,
-                    function: FunctionDefinition {
-                        name: self.tool_name.clone(),
-                        description: Some(describe(&stubs, self.persist)),
-                        parameters: json!({
-                            "type": "object",
-                            "properties": {
-                                "code": { "type": "string", "description": "The Python code to run" },
-                            },
-                            "required": ["code"],
-                        })
-                        .as_object()
-                        .cloned(),
-                        strict: None,
-                    },
-                };
+                let description = describe(&stubs, self.persist);
+                let code = json!({ "type": "string", "description": "The Python code to run" });
+                let parameters = Map::from_iter([
+                    ("type".to_owned(), json!("object")),
+                    ("properties".to_owned(), json!({ "code": code })),
+                    ("required".to_owned(), json!(["code"])),
+                ]);
+                let tool = Tool::new(&self.tool_name, Some(description), parameters);
                 let code_tool = Arc::new(CodeTool { tools, stubs, tool });
                 code_tools.insert(self.tool_name.clone(), code_tool.clone());
                 code_tool
@@ -299,15 +290,6 @@ impl CodeMode {
         let limit = MIN_PRINT_LIMIT.max(self.max_output.saturating_mul(4));
         let (output, result) = sandbox::run(checkout, code, functions, limit, &mut *call).await;
 
-        let hint = || {
-            let names: Vec<_> = functions.iter().map(|f| f.name.as_str()).collect();
-            let names = if names.is_empty() {
-                "none".to_owned()
-            } else {
-                names.join(", ")
-            };
-            format!("\n(the only tool functions are: {names})")
-        };
         let result = match result {
             Ok(value) if value.type_name() == "NoneType" => Ok(None),
             Ok(value) => Ok(Some(format!(
@@ -318,24 +300,7 @@ impl CodeMode {
             Err(Stop::Script(error @ (PoolError::Configuration(_) | PoolError::Spawn(_)))) => {
                 return Err(fatal(error));
             }
-            Err(Stop::Script(PoolError::Typing(errors))) => {
-                let hint = match errors.contains("unresolved-reference") {
-                    true => hint(),
-                    false => String::new(),
-                };
-                let errors = errors.trim_end();
-                Err(format!(
-                    "type check failed, the code did not run:\n{errors}{hint}"
-                ))
-            }
-            Err(Stop::Script(error)) => {
-                let hint = match &error {
-                    PoolError::Runtime(e) if e.exc_type() == ExcType::NameError => hint(),
-                    _ => String::new(),
-                };
-                let error = error.to_string();
-                Err(format!("{}{hint}", error.trim_end()))
-            }
+            Err(Stop::Script(error)) => Err(explain(&error, functions)),
         };
 
         let output = output.trim_end();
@@ -364,9 +329,9 @@ impl<C: Sync> Middleware<C> for CodeMode {
         ctx: &RunContext<'_, C>,
         next: ModelNext<'_, C>,
     ) -> Result<ChatCompletion> {
-        let in_code = |tool: &Tool| match &self.tools {
-            Some(tools) => tools.contains(&tool.function.name),
-            None => true,
+        let in_code = |tool: &Tool| {
+            let names = self.tools.as_ref();
+            names.is_none_or(|names| names.contains(&tool.function.name))
         };
         let (selected, mut tools): (Vec<_>, Vec<_>) =
             request.tools.iter().cloned().partition(in_code);
@@ -426,6 +391,29 @@ fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 /// Problems with the pool itself, which the model cannot do anything about.
 fn fatal(error: PoolError) -> Error {
     Error::Middleware(error.into())
+}
+
+/// Describes the failure of a script to the model, with the names of the tools
+/// if it used one that does not exist.
+fn explain(error: &PoolError, functions: &[Function]) -> String {
+    let (text, unknown_name) = match error {
+        PoolError::Typing(errors) => (
+            format!("type check failed, the code did not run:\n{errors}"),
+            errors.contains("unresolved-reference"),
+        ),
+        PoolError::Runtime(e) => (error.to_string(), e.exc_type() == ExcType::NameError),
+        _ => (error.to_string(), false),
+    };
+    let text = text.trim_end();
+    if !unknown_name {
+        return text.to_owned();
+    }
+    let names: Vec<_> = functions.iter().map(|f| f.name.as_str()).collect();
+    let names = match names.as_slice() {
+        [] => "none".to_owned(),
+        names => names.join(", "),
+    };
+    format!("{text}\n(the only tool functions are: {names})")
 }
 
 /// Removes the Markdown code fence the model may have put around the code.
