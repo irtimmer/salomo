@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use async_trait::async_trait;
-use salomo_core::{Error, Middleware, Result, ToolCallRequest, ToolNext};
+use salomo_core::{Error, Middleware, Result, ToolCallRequest, ToolNext, ToolResult};
 use salomo_llm::{Answer, DecisionModel, DecisionProvider, Message, NoulCriteria, Question};
 use serde_json::{Value, json};
 
@@ -117,7 +117,7 @@ impl<C: Sync, P: DecisionProvider> Middleware<C> for AutoMode<P> {
         request: ToolCallRequest<'_>,
         ctx: &C,
         next: ToolNext<'_, C>,
-    ) -> Result<String> {
+    ) -> Result<ToolResult> {
         let name = &request.call.function.name;
         if self.tools.as_ref().is_some_and(|t| !t.contains(name)) {
             return next.run(request, ctx).await;
@@ -127,10 +127,10 @@ impl<C: Sync, P: DecisionProvider> Middleware<C> for AutoMode<P> {
         if risk < self.threshold {
             next.run(request, ctx).await
         } else {
-            Ok(format!(
+            Ok(ToolResult::Refused(format!(
                 "The tool call `{name}` was blocked because it was classified as risky \
                  (probability: {risk:.2}). The tool was not executed."
-            ))
+            )))
         }
     }
 }

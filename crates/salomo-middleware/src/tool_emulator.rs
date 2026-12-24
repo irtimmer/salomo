@@ -4,7 +4,7 @@ use std::collections::HashSet;
 use std::fmt::{self, Write};
 
 use async_trait::async_trait;
-use salomo_core::{Error, Middleware, Result, ToolCallRequest, ToolNext};
+use salomo_core::{Error, Middleware, Result, ToolCallRequest, ToolNext, ToolResult};
 use salomo_llm::{ChatModel, CompletionOptions, FunctionCall, LlmProvider, Message, Role, Tool};
 
 const SYSTEM_PROMPT: &str = "\
@@ -64,7 +64,7 @@ impl<C: Sync, P: LlmProvider> Middleware<C> for ToolEmulator<P> {
         request: ToolCallRequest<'_>,
         ctx: &C,
         next: ToolNext<'_, C>,
-    ) -> Result<String> {
+    ) -> Result<ToolResult> {
         let call = &request.call.function;
         let tool = match request.tool {
             Some(tool) if self.emulates(&call.name) => tool,
@@ -80,7 +80,7 @@ impl<C: Sync, P: LlmProvider> Middleware<C> for ToolEmulator<P> {
         let completion = self.model.completion(&messages, options).await?;
         let choice = completion.choices.into_iter().next();
         let reply = choice.ok_or(Error::NoChoices)?.message;
-        Ok(reply.content.unwrap_or_default())
+        Ok(ToolResult::Success(reply.content.unwrap_or_default()))
     }
 }
 

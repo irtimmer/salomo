@@ -17,7 +17,7 @@ use crate::middleware::{
     Middleware, ModelEndpoint, ModelNext, ModelRequest, ToolCallRequest, ToolEndpoint, ToolNext,
 };
 use crate::output::Output;
-use crate::tools::{BoxError, ToolSet};
+use crate::tools::{BoxError, ToolResult, ToolSet};
 
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
@@ -282,7 +282,7 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
                     };
                     let next = ToolNext::new(&self.middlewares, self);
                     let result = next.run(request, ctx).await?;
-                    Ok::<_, Error>((index, Message::tool(&call.id, result)))
+                    Ok::<_, Error>((index, Message::tool(&call.id, result.into_message())))
                 })
                 .collect();
 
@@ -307,13 +307,13 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
 #[async_trait]
 impl<P: LlmProvider, C: Sync, O: Output> ToolEndpoint<C> for Agent<P, C, O> {
     /// Errors are reported back to the model so it can correct itself.
-    async fn call_tool(&self, request: ToolCallRequest<'_>, ctx: &C) -> String {
+    async fn call_tool(&self, request: ToolCallRequest<'_>, ctx: &C) -> ToolResult {
         let function = &request.call.function;
         let name = &function.name;
         // A tool the model was not offered is as unknown as one that does not exist
         let route = request.tool.and_then(|_| self.routes.get(name));
         let Some(&toolset) = route else {
-            return format!("Error: unknown tool {name:?}");
+            return ToolResult::Failed(format!("unknown tool {name:?}"));
         };
 
         let arguments = match function.arguments.as_str() {
@@ -322,14 +322,11 @@ impl<P: LlmProvider, C: Sync, O: Output> ToolEndpoint<C> for Agent<P, C, O> {
         };
         let args = match serde_json::from_str(arguments) {
             Ok(Value::Object(args)) => args,
-            Ok(_) => return "Error: arguments must be a JSON object".to_owned(),
-            Err(e) => return format!("Error: arguments are not valid JSON: {e}"),
+            Ok(_) => return ToolResult::Failed("arguments must be a JSON object".to_owned()),
+            Err(e) => return ToolResult::Failed(format!("arguments are not valid JSON: {e}")),
         };
 
-        match self.toolsets[toolset].call(name, args, ctx).await {
-            Ok(result) => result,
-            Err(e) => format!("Error: {e}"),
-        }
+        self.toolsets[toolset].call(name, args, ctx).await
     }
 }
 

@@ -18,7 +18,9 @@ use futures::FutureExt;
 use futures::lock::Mutex;
 use monty_pool::{Checkout, PoolError, ReplConfig, ResumeValue};
 use monty_types::{ExcType, MontyException, TypeCheckingConfig, TypeCheckingFormat};
-use salomo_core::{Error, Middleware, ModelNext, ModelRequest, Result, ToolCallRequest, ToolNext};
+use salomo_core::{
+    Error, Middleware, ModelNext, ModelRequest, Result, ToolCallRequest, ToolNext, ToolResult,
+};
 use salomo_llm::{ChatCompletion, FunctionCall, FunctionDefinition, FunctionType, Tool, ToolCall};
 use serde_json::{Value, json};
 
@@ -48,8 +50,9 @@ const MIN_PRINT_LIMIT: usize = 1024 * 1024;
 /// as if the model had made them, with the id `<id of the code call>/<n>`.
 /// Middlewares added before this one see only the call with the code. So add
 /// [`AutoMode`](crate::AutoMode) before it to judge whole scripts, or after it
-/// to judge each call. An error of such a middleware ends the script and the
-/// run.
+/// to judge each call. A failed call raises a `RuntimeError` in the code, and a
+/// refused one a `PermissionError`. An error of such a middleware ends the
+/// script and the run.
 ///
 /// The workers of the [`Pool`] are processes of the `monty` program, which is
 /// installed separately, for example with `cargo install monty-runtime`.
@@ -187,7 +190,7 @@ impl CodeMode {
         request: ToolCallRequest<'_>,
         ctx: &C,
         next: ToolNext<'_, C>,
-    ) -> Result<String> {
+    ) -> Result<ToolResult> {
         if !self.persist {
             let mut checkout = self.checkout(code_tool).await?;
             let response = self
@@ -210,15 +213,16 @@ impl CodeMode {
                 code_tool: code_tool.clone(),
             },
         };
-        let mut response = self
+        let response = self
             .execute(&mut session.checkout, code, code_tool, request, ctx, next)
             .await?;
         if session.checkout.worker_id().is_some() {
             *kept = Some(session);
+            Ok(response)
         } else {
-            response += "\n(the sandbox was restarted: earlier variables are gone)";
+            let note = "\n(the sandbox was restarted: earlier variables are gone)";
+            Ok(response.map(|text| text + note))
         }
-        Ok(response)
     }
 
     async fn checkout(&self, code_tool: &CodeTool) -> Result<Checkout> {
@@ -244,7 +248,7 @@ impl CodeMode {
         request: ToolCallRequest<'_>,
         ctx: &C,
         next: ToolNext<'_, C>,
-    ) -> Result<String> {
+    ) -> Result<ToolResult> {
         let functions = &code_tool.stubs.functions;
         let mut count = 0;
         let mut call: Box<sandbox::Call> = Box::new(|function, arguments| {
@@ -264,10 +268,15 @@ impl CodeMode {
                     tool,
                     messages: request.messages,
                 };
-                let result = next.run(request, ctx).await?;
-                Ok(match result.strip_prefix("Error: ") {
-                    Some(error) => ResumeValue::Error(MontyException::runtime_error(error)),
-                    None => ResumeValue::Return(value::parse(&result)),
+                Ok(match next.run(request, ctx).await? {
+                    ToolResult::Success(text) => ResumeValue::Return(value::parse(&text)),
+                    ToolResult::Failed(error) => {
+                        ResumeValue::Error(MontyException::runtime_error(error))
+                    }
+                    ToolResult::Refused(reason) => ResumeValue::Error(MontyException::new(
+                        ExcType::PermissionError,
+                        Some(reason),
+                    )),
                 })
             }
             .boxed()
@@ -286,8 +295,11 @@ impl CodeMode {
             format!("\n(the only tool functions are: {names})")
         };
         let result = match result {
-            Ok(value) if value.type_name() == "NoneType" => None,
-            Ok(value) => Some(format!("Result:\n{}", value::render(value.as_ref(), limit))),
+            Ok(value) if value.type_name() == "NoneType" => Ok(None),
+            Ok(value) => Ok(Some(format!(
+                "Result:\n{}",
+                value::render(value.as_ref(), limit)
+            ))),
             Err(Stop::Agent(error)) => return Err(error),
             Err(Stop::Script(error @ (PoolError::Configuration(_) | PoolError::Spawn(_)))) => {
                 return Err(fatal(error));
@@ -298,8 +310,8 @@ impl CodeMode {
                     false => String::new(),
                 };
                 let errors = errors.trim_end();
-                Some(format!(
-                    "Error: type check failed, the code did not run:\n{errors}{hint}"
+                Err(format!(
+                    "type check failed, the code did not run:\n{errors}{hint}"
                 ))
             }
             Err(Stop::Script(error)) => {
@@ -308,18 +320,24 @@ impl CodeMode {
                     _ => String::new(),
                 };
                 let error = error.to_string();
-                Some(format!("Error:\n{}{hint}", error.trim_end()))
+                Err(format!("{}{hint}", error.trim_end()))
             }
         };
 
         let output = output.trim_end();
         let output = (!output.is_empty()).then(|| format!("Output:\n{output}"));
-        let parts: Vec<_> = output.into_iter().chain(result).collect();
-        Ok(if parts.is_empty() {
-            "The code ran without output: end it with an expression or print() to see results."
-                .to_owned()
-        } else {
+        let join = |parts: [Option<String>; 2]| {
+            let parts: Vec<_> = parts.into_iter().flatten().collect();
             truncate(parts.join("\n\n"), self.max_output)
+        };
+        Ok(match result {
+            Ok(None) if output.is_none() => ToolResult::Success(
+                "The code ran without output: end it with an expression or print() to see results."
+                    .to_owned(),
+            ),
+            Ok(value) => ToolResult::Success(join([output, value])),
+            // The error first, so that a lot of output does not cut it off
+            Err(error) => ToolResult::Failed(join([Some(error), output])),
         })
     }
 }
@@ -356,7 +374,7 @@ impl<C: Sync> Middleware<C> for CodeMode {
         request: ToolCallRequest<'_>,
         ctx: &C,
         next: ToolNext<'_, C>,
-    ) -> Result<String> {
+    ) -> Result<ToolResult> {
         let function = &request.call.function;
         let code_tool = self.lock_code_tool().clone();
         let code_tool = match code_tool {
@@ -366,14 +384,20 @@ impl<C: Sync> Middleware<C> for CodeMode {
 
         let arguments: Value = match serde_json::from_str(&function.arguments) {
             Ok(arguments) => arguments,
-            Err(e) => return Ok(format!("Error: arguments are not valid JSON: {e}")),
+            Err(e) => {
+                return Ok(ToolResult::Failed(format!(
+                    "arguments are not valid JSON: {e}"
+                )));
+            }
         };
         match arguments["code"].as_str().map(strip_fences) {
             Some(code) if !code.trim().is_empty() => {
                 self.run(code.to_owned(), &code_tool, request, ctx, next)
                     .await
             }
-            _ => Ok("Error: pass the Python code to run as the 'code' argument".to_owned()),
+            _ => Ok(ToolResult::Failed(
+                "pass the Python code to run as the 'code' argument".to_owned(),
+            )),
         }
     }
 }
@@ -441,7 +465,8 @@ yourself.
 - The value of the last expression is returned, like in a notebook cell; `print()` output \
 is returned as well. {state}
 - Tool results are parsed from JSON when possible (dict, list, ...), otherwise they are \
-returned as a string. A failing tool call raises an exception that you can catch.
+returned as a string. A failing tool call raises an exception that you can catch; \
+one that was not allowed raises PermissionError.
 - The code may be type checked against the signatures below before it runs; if the check \
 fails, nothing runs and you get the errors.
 - The sandbox is a restricted Python interpreter: there is no file system, network, \

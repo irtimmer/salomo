@@ -5,6 +5,7 @@ pub mod function;
 pub mod mcp;
 
 use std::collections::HashMap;
+use std::fmt::Display;
 use std::future::Future;
 
 use async_trait::async_trait;
@@ -23,6 +24,45 @@ use crate::schema;
 
 /// Error returned by a tool or toolset.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
+
+/// The outcome of a tool call.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ToolResult {
+    /// What the tool returned.
+    Success(String),
+    /// Why the call failed.
+    Failed(String),
+    /// Why the call was not allowed; the tool did not run.
+    Refused(String),
+}
+
+impl ToolResult {
+    /// The text sent to the model.
+    pub fn into_message(self) -> String {
+        match self {
+            Self::Success(text) | Self::Refused(text) => text,
+            Self::Failed(error) => format!("Error: {error}"),
+        }
+    }
+
+    /// Changes the text, keeping the kind of outcome.
+    pub fn map(self, f: impl FnOnce(String) -> String) -> Self {
+        match self {
+            Self::Success(text) => Self::Success(f(text)),
+            Self::Failed(error) => Self::Failed(f(error)),
+            Self::Refused(reason) => Self::Refused(f(reason)),
+        }
+    }
+}
+
+impl<E: Display> From<Result<String, E>> for ToolResult {
+    fn from(result: Result<String, E>) -> Self {
+        match result {
+            Ok(text) => Self::Success(text),
+            Err(error) => Self::Failed(error.to_string()),
+        }
+    }
+}
 
 /// A tool with typed arguments.
 ///
@@ -49,8 +89,7 @@ pub trait Tool<C = ()>: Send + Sync {
 pub trait ToolSet<C: Sync = ()>: Send + Sync {
     async fn list_tools(&self) -> Result<Vec<llm::Tool>, BoxError>;
 
-    async fn call(&self, name: &str, args: Map<String, Value>, ctx: &C)
-    -> Result<String, BoxError>;
+    async fn call(&self, name: &str, args: Map<String, Value>, ctx: &C) -> ToolResult;
 
     async fn close(&mut self) {}
 }
@@ -144,15 +183,10 @@ impl<C: Sync> ToolSet<C> for Tools<C> {
         Ok(self.descriptions.clone())
     }
 
-    async fn call(
-        &self,
-        name: &str,
-        args: Map<String, Value>,
-        ctx: &C,
-    ) -> Result<String, BoxError> {
+    async fn call(&self, name: &str, args: Map<String, Value>, ctx: &C) -> ToolResult {
         match self.index.get(name) {
-            Some(&i) => self.tools[i].call(args, ctx).await,
-            None => Err(format!("unknown tool {name:?}").into()),
+            Some(&i) => self.tools[i].call(args, ctx).await.into(),
+            None => ToolResult::Failed(format!("unknown tool {name:?}")),
         }
     }
 }

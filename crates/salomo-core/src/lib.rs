@@ -11,4 +11,4 @@ pub use middleware::{Middleware, ModelNext, ModelRequest, ToolCallRequest, ToolN
 pub use output::{Json, Output};
 #[cfg(feature = "mcp")]
 pub use tools::McpToolSet;
-pub use tools::{BoxError, FunctionTool, Tool, ToolSet, Tools, toolify};
+pub use tools::{BoxError, FunctionTool, Tool, ToolResult, ToolSet, Tools, toolify};

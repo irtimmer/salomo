@@ -12,7 +12,7 @@ use rmcp::{RoleClient, ServiceExt};
 use salomo_llm as llm;
 use serde_json::{Map, Value};
 
-use super::{BoxError, ToolSet};
+use super::{BoxError, ToolResult, ToolSet};
 
 /// Offers the tools of an MCP server to an agent.
 ///
@@ -56,14 +56,17 @@ impl<C: Sync> ToolSet<C> for McpToolSet {
         Ok(tools.into_iter().map(describe).collect())
     }
 
-    async fn call(&self, name: &str, args: Map<String, Value>, _: &C) -> Result<String, BoxError> {
+    async fn call(&self, name: &str, args: Map<String, Value>, _: &C) -> ToolResult {
         let params = CallToolRequestParams::new(name.to_owned()).with_arguments(args);
-        let result = self.client.call_tool(params).await?;
+        let result = match self.client.call_tool(params).await {
+            Ok(result) => result,
+            Err(e) => return ToolResult::Failed(e.to_string()),
+        };
         let output = text(&result);
         match result.is_error {
-            Some(true) if output.is_empty() => Err("tool call failed".into()),
-            Some(true) => Err(output.into()),
-            _ => Ok(output),
+            Some(true) if output.is_empty() => ToolResult::Failed("tool call failed".to_owned()),
+            Some(true) => ToolResult::Failed(output),
+            _ => ToolResult::Success(output),
         }
     }
 

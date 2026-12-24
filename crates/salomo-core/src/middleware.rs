@@ -4,7 +4,7 @@ use async_trait::async_trait;
 use salomo_llm::{ChatCompletion, Message, ResponseFormat, Tool, ToolCall};
 
 use crate::agent::Result;
-use crate::tools::BoxError;
+use crate::tools::{BoxError, ToolResult};
 
 /// A model call about to be made.
 #[derive(Debug, Clone, Copy)]
@@ -73,13 +73,14 @@ pub trait Middleware<C: Sync = ()>: Send + Sync {
     /// Wraps a tool call; `next` continues it, and may be run any number of
     /// times. Returns the result sent to the model.
     ///
-    /// Failures of the tool itself are results too (`"Error: …"`).
+    /// Failures of the tool itself are results too ([`ToolResult::Failed`]).
+    /// To block a call, return [`ToolResult::Refused`] without running `next`.
     async fn wrap_tool_call(
         &self,
         request: ToolCallRequest<'_>,
         ctx: &C,
         next: ToolNext<'_, C>,
-    ) -> Result<String> {
+    ) -> Result<ToolResult> {
         next.run(request, ctx).await
     }
 }
@@ -93,7 +94,7 @@ pub(crate) trait ModelEndpoint: Sync {
 /// The actual tool call, after all middlewares.
 #[async_trait]
 pub(crate) trait ToolEndpoint<C: Sync>: Sync {
-    async fn call_tool(&self, request: ToolCallRequest<'_>, ctx: &C) -> String;
+    async fn call_tool(&self, request: ToolCallRequest<'_>, ctx: &C) -> ToolResult;
 }
 
 /// The rest of a model call: the following middlewares, then the model.
@@ -150,7 +151,7 @@ impl<'a, C: Sync> ToolNext<'a, C> {
         }
     }
 
-    pub async fn run(self, request: ToolCallRequest<'_>, ctx: &C) -> Result<String> {
+    pub async fn run(self, request: ToolCallRequest<'_>, ctx: &C) -> Result<ToolResult> {
         match self.middlewares.split_first() {
             Some((first, rest)) => {
                 let next = Self::new(rest, self.endpoint);
