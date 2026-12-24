@@ -114,15 +114,21 @@ impl Renderer {
                 None => FmtText::from(&self.skin, content, Some(width)).to_string(),
             };
         }
-        let calls = message.tool_calls.iter().flatten();
-        for call in calls.filter(|_| self.show_tools) {
-            out += &format!(
-                "{}({})\n",
-                style(format!("⚙ {}", call.function.name)).yellow(),
-                style(&call.function.arguments).dim()
-            );
+        for call in message.tool_calls.iter().flatten() {
+            out += &self.render_call(call, "");
         }
         out
+    }
+
+    fn render_call(&self, call: &ToolCall, indent: &str) -> String {
+        if !self.show_tools {
+            return String::new();
+        }
+        format!(
+            "{indent}{}({})\n",
+            style(format!("⚙ {}", call.function.name)).yellow(),
+            style(&call.function.arguments).dim()
+        )
     }
 
     pub fn print_message(&self, message: &Message) {
@@ -390,6 +396,11 @@ impl<'r> StreamPrinter<'r> {
                 self.partial = self.renderer.render_choice(partial);
                 self.update();
             }
+            Event::Retry => {
+                self.progress = Progress::new();
+                self.partial.clear();
+                self.update();
+            }
             Event::Reply(choice) => {
                 if let Some((first, last)) = self.progress.received {
                     self.timings.prefill += first - self.progress.start;
@@ -399,6 +410,12 @@ impl<'r> StreamPrinter<'r> {
                 self.running = choice.message.tool_calls.clone().unwrap_or_default();
                 self.print(&self.renderer.render_choice(choice));
             }
+            // Made by a script: the others are already shown as part of the reply
+            Event::ToolStart(call) if self.running.iter().all(|c| c.id != call.id) => {
+                let rendered = self.renderer.render_call(call, "  ");
+                self.bar.suspend(|| print!("{rendered}"));
+            }
+            Event::ToolStart(_) => {}
             Event::ToolResult(message) => {
                 if let Message::Tool { tool_call_id, .. } = message {
                     let call = self.running.iter().position(|c| c.id == *tool_call_id);

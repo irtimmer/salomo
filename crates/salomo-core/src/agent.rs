@@ -11,7 +11,7 @@ use futures::StreamExt;
 use futures::stream::FuturesUnordered;
 use salomo_llm::{
     ChatCompletion, ChatModel, Choice, CompletionOptions, Delta, LlmProvider, Message,
-    ResponseFormat, Tool, Usage,
+    ResponseFormat, Tool, ToolCall, Usage,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -69,8 +69,16 @@ pub enum Event<'a> {
         delta: &'a Delta,
         partial: &'a Choice,
     },
+    /// The model is called again for the same reply, by a middleware: the
+    /// deltas of this reply so far no longer count.
+    Retry,
     /// A complete reply of the assistant, with its logprobs if asked for.
     Reply(&'a Choice),
+    /// A tool starts running, after the middlewares let the call through. Not
+    /// reported for calls that a middleware refuses or answers itself, but it is
+    /// for those a middleware makes, such as from a script. These have no
+    /// [`ToolResult`](Event::ToolResult) of their own.
+    ToolStart(&'a ToolCall),
     /// The message with the result of a tool call, reported as soon as the tool
     /// finishes: not necessarily in the order of the calls.
     ToolResult(&'a Message),
@@ -210,7 +218,8 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
             }
             let choice = first_choice(completion)?;
             let changed = call.changed.into_inner();
-            let mut changed = changed.unwrap_or_else(PoisonError::into_inner);
+            let changed = changed.unwrap_or_else(PoisonError::into_inner);
+            let mut changed = changed.unwrap_or_default();
 
             events.emit(Event::Reply(&choice));
             let reply = choice.message;
@@ -232,6 +241,10 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
             // The calls were made against the request as changed by the middlewares
             let conversation = changed.messages.as_deref().unwrap_or(messages);
             let tools = changed.tools.as_deref().unwrap_or(&self.tools);
+            let endpoint = &AgentTools {
+                agent: self,
+                events,
+            };
             let mut pending: FuturesUnordered<_> = calls
                 .iter()
                 .enumerate()
@@ -241,7 +254,7 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
                         tool: tools.iter().find(|t| t.function.name == call.function.name),
                         messages: conversation,
                     };
-                    let next = ToolNext::new(&self.middlewares, self);
+                    let next = ToolNext::new(&self.middlewares, endpoint);
                     let result = next.run(request, ctx).await?;
                     Ok::<_, Error>((index, Message::tool(&call.id, result.into_message())))
                 })
@@ -265,14 +278,20 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
     }
 }
 
+/// The tools of an agent, reporting when they start.
+struct AgentTools<'a, 'e, P: LlmProvider, C: Sync, O> {
+    agent: &'a Agent<P, C, O>,
+    events: &'a Events<'e>,
+}
+
 #[async_trait]
-impl<P: LlmProvider, C: Sync, O: Output> ToolEndpoint<C> for Agent<P, C, O> {
+impl<P: LlmProvider, C: Sync, O: Output> ToolEndpoint<C> for AgentTools<'_, '_, P, C, O> {
     /// Errors are reported back to the model so it can correct itself.
     async fn call_tool(&self, request: ToolCallRequest<'_>, ctx: &C) -> ToolResult {
         let function = &request.call.function;
         let name = &function.name;
         // A tool the model was not offered is as unknown as one that does not exist
-        let route = request.tool.and_then(|_| self.routes.get(name));
+        let route = request.tool.and_then(|_| self.agent.routes.get(name));
         let Some(&toolset) = route else {
             return ToolResult::Failed(format!("unknown tool {name:?}"));
         };
@@ -287,7 +306,8 @@ impl<P: LlmProvider, C: Sync, O: Output> ToolEndpoint<C> for Agent<P, C, O> {
             Err(e) => return ToolResult::Failed(format!("arguments are not valid JSON: {e}")),
         };
 
-        self.toolsets[toolset].call(name, args, ctx).await
+        self.events.emit(Event::ToolStart(request.call));
+        self.agent.toolsets[toolset].call(name, args, ctx).await
     }
 }
 
@@ -324,7 +344,8 @@ struct ModelCall<'a, 'e, P: LlmProvider> {
     /// The request as made by the agent.
     request: ModelRequest<'a>,
     events: &'a Events<'e>,
-    changed: Mutex<Changed>,
+    /// Of the last time the model was called; `None` before the first.
+    changed: Mutex<Option<Changed>>,
 }
 
 #[async_trait]
@@ -333,10 +354,18 @@ impl<P: LlmProvider> ModelEndpoint for ModelCall<'_, '_, P> {
         // Only copy what is no longer the agent's own
         let same_messages = std::ptr::eq(request.messages, self.request.messages);
         let same_tools = std::ptr::eq(request.tools, self.request.tools);
-        *self.changed.lock().unwrap_or_else(PoisonError::into_inner) = Changed {
+        let changed = Changed {
             messages: (!same_messages).then(|| request.messages.to_vec()),
             tools: (!same_tools).then(|| request.tools.to_vec()),
         };
+        let last = self
+            .changed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .replace(changed);
+        if last.is_some() {
+            self.events.emit(Event::Retry);
+        }
 
         let options = CompletionOptions {
             settings: Some(request.settings),
