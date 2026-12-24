@@ -3,6 +3,7 @@
 use std::borrow::Cow;
 use std::ops::AddAssign;
 
+use derive_more::From;
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use serde_with::skip_serializing_none;
@@ -152,10 +153,12 @@ pub enum ContentPart {
 }
 
 /// The content of a message: just text, or a list of parts.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, From, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum MessageContent {
+    #[from(&str, String)]
     Text(String),
+    #[from]
     Parts(Vec<ContentPart>),
 }
 
@@ -174,26 +177,8 @@ impl MessageContent {
     }
 }
 
-impl From<&str> for MessageContent {
-    fn from(text: &str) -> Self {
-        Self::Text(text.to_owned())
-    }
-}
-
-impl From<String> for MessageContent {
-    fn from(text: String) -> Self {
-        Self::Text(text)
-    }
-}
-
-impl From<Vec<ContentPart>> for MessageContent {
-    fn from(parts: Vec<ContentPart>) -> Self {
-        Self::Parts(parts)
-    }
-}
-
 /// A message of a conversation, by the role of its author.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, From, Serialize, Deserialize)]
 #[serde(tag = "role", rename_all = "lowercase")]
 pub enum Message {
     System {
@@ -202,6 +187,7 @@ pub enum Message {
     User {
         content: MessageContent,
     },
+    #[from]
     Assistant(AssistantMessage),
     Tool {
         tool_call_id: String,
@@ -243,12 +229,6 @@ impl Message {
             tool_call_id: tool_call_id.into(),
             content: content.into(),
         }
-    }
-}
-
-impl From<AssistantMessage> for Message {
-    fn from(message: AssistantMessage) -> Self {
-        Self::Assistant(message)
     }
 }
 

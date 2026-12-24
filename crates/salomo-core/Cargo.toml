@@ -12,6 +12,7 @@ mcp = ["dep:rmcp", "dep:tokio"]
 [dependencies]
 salomo-llm = { path = "../salomo-llm" }
 async-trait = "0.1"
+derive_more = { version = "2", features = ["deref", "deref_mut"] }
 futures = "0.3"
 rmcp = { version = "3", default-features = false, features = [
     "reqwest",

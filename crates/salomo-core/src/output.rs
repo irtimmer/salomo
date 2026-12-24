@@ -1,7 +1,6 @@
 //! The output of an agent run: its final reply, parsed.
 
-use std::ops::{Deref, DerefMut};
-
+use derive_more::{Deref, DerefMut};
 use salomo_llm::{self as llm, ResponseFormat};
 use schemars::JsonSchema;
 use serde::de::DeserializeOwned;
@@ -29,26 +28,12 @@ impl Output for String {
 /// A reply in JSON, constrained to the JSON Schema of `T`.
 ///
 /// The name of `T` names the schema and its doc comment describes it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deref, DerefMut)]
 pub struct Json<T>(pub T);
 
 impl<T> Json<T> {
     pub fn into_inner(self) -> T {
         self.0
-    }
-}
-
-impl<T> Deref for Json<T> {
-    type Target = T;
-
-    fn deref(&self) -> &T {
-        &self.0
-    }
-}
-
-impl<T> DerefMut for Json<T> {
-    fn deref_mut(&mut self) -> &mut T {
-        &mut self.0
     }
 }
 
