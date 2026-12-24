@@ -36,7 +36,8 @@ pub enum Error {
     Json(#[from] serde_json::Error),
     #[error("none of the proposers returned an answer")]
     NoProposals,
-    /// An error reported by the API itself.
+    /// An error reported by the server, as the status of the response or later
+    /// in a stream, with its explanation.
     #[error("{0}")]
     Api(String),
 }

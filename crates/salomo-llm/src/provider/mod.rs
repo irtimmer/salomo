@@ -4,6 +4,7 @@ mod dyn_provider;
 mod gemini;
 mod llamacpp;
 mod openai;
+mod response;
 
 use std::future::Future;
 

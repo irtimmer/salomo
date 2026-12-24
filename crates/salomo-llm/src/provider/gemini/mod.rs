@@ -19,7 +19,7 @@ use self::wire::{
     ThinkingConfig, ToolConfig, UsageMetadata,
 };
 use super::openai::non_empty;
-use super::{ChunkStream, LlmProvider};
+use super::{ChunkStream, LlmProvider, response};
 use crate::messages::{
     ChatCompletion, ChatCompletionChunk, ChatCompletionChunkObject, ChatCompletionRequest,
     ChunkChoice, CompletionTokensDetails, Delta, FinishReason, FunctionCallDelta, FunctionType,
@@ -265,12 +265,10 @@ impl LlmProvider for GeminiProvider {
             .post(self.url(&request.model, "generateContent"))
             .json(&self.convert_request(request))
             .send()
-            .await?
-            .error_for_status()?;
-        let body = response.bytes().await?;
-        let chunk = self
-            .converter(&request.model)
-            .convert(serde_json::from_slice(&body)?)?;
+            .await?;
+        let response = response::check(response).await?;
+        let response = response::parse(&response.bytes().await?)?;
+        let chunk = self.converter(&request.model).convert(response);
         Ok(ChatCompletion::from_chunk(&chunk))
     }
 
@@ -284,14 +282,14 @@ impl LlmProvider for GeminiProvider {
             .post(self.url(&request.model, "streamGenerateContent?alt=sse"))
             .json(&self.convert_request(request))
             .send()
-            .await?
-            .error_for_status()?;
+            .await?;
+        let response = response::check(response).await?;
 
         // Server-sent events: each "data:" line is a partial GenerateContentResponse
         let mut converter = self.converter(&request.model);
         let chunks = sse::data(response.bytes_stream()).map(move |data| {
-            let response: GenerateContentResponse = serde_json::from_str(&data?)?;
-            converter.convert(response)
+            let response = response::parse(data?.as_bytes())?;
+            Ok(converter.convert(response))
         });
         Ok(chunks.boxed())
     }
@@ -309,11 +307,7 @@ struct Converter {
 }
 
 impl Converter {
-    fn convert(&mut self, response: GenerateContentResponse) -> Result<ChatCompletionChunk> {
-        if let Some(error) = response.error {
-            return Err(Error::Api(format!("Gemini error: {error}")));
-        }
-
+    fn convert(&mut self, response: GenerateContentResponse) -> ChatCompletionChunk {
         let mut choices: Vec<_> = response
             .candidates
             .into_iter()
@@ -335,14 +329,14 @@ impl Converter {
             });
         }
 
-        Ok(ChatCompletionChunk {
+        ChatCompletionChunk {
             id: response.response_id.unwrap_or_else(|| self.id.clone()),
             object: ChatCompletionChunkObject::ChatCompletionChunk,
             created: self.created,
             model: response.model_version.unwrap_or_else(|| self.model.clone()),
             choices,
             usage: response.usage_metadata.map(convert_usage),
-        })
+        }
     }
 
     fn convert_candidate(&mut self, candidate: Candidate) -> ChunkChoice {

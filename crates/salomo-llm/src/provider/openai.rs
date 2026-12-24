@@ -6,7 +6,7 @@ use futures::StreamExt;
 use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
 use serde::Serialize;
 
-use super::{ChunkStream, LlmProvider};
+use super::{ChunkStream, LlmProvider, response};
 use crate::messages::{ChatCompletion, ChatCompletionRequest};
 use crate::{DEFAULT_TIMEOUT, Error, Result, sse};
 
@@ -71,7 +71,7 @@ impl OpenAIProvider {
     ) -> Result<reqwest::Response> {
         let url = format!("{}/{path}", self.base_url);
         let response = self.client.post(url).json(body).send().await?;
-        Ok(response.error_for_status()?)
+        response::check(response).await
     }
 }
 
@@ -82,8 +82,7 @@ impl LlmProvider for OpenAIProvider {
         }
 
         let response = self.post("chat/completions", request).await?;
-        let body = response.bytes().await?;
-        Ok(serde_json::from_slice(&body)?)
+        response::parse(&response.bytes().await?)
     }
 
     async fn stream(&self, request: &ChatCompletionRequest) -> Result<ChunkStream> {
@@ -96,7 +95,7 @@ impl LlmProvider for OpenAIProvider {
         // Server-sent events: only "data:" lines carry chunks, ended by "data: [DONE]"
         let chunks = sse::data(response.bytes_stream())
             .take_while(|data| ready(!matches!(data, Ok(data) if data == "[DONE]")))
-            .map(|data| Ok(serde_json::from_str(&data?)?));
+            .map(|data| response::parse(data?.as_bytes()));
         Ok(chunks.boxed())
     }
 }

@@ -5,7 +5,7 @@ use futures::{StreamExt, stream};
 use serde_json::{Value, json};
 
 use super::openai::non_empty;
-use super::{ChunkStream, DecisionProvider, LlmProvider, OpenAIProvider};
+use super::{ChunkStream, DecisionProvider, LlmProvider, OpenAIProvider, response};
 use crate::decision::{DecisionRequest, DecisionResponse};
 use crate::messages::{ChatCompletion, ChatCompletionRequest, CompletionTokensDetails, Usage};
 use crate::{DEFAULT_TIMEOUT, Result};
@@ -106,6 +106,6 @@ impl LlmProvider for LlamaCppProvider {
 impl DecisionProvider for LlamaCppProvider {
     async fn decide(&self, request: &DecisionRequest) -> Result<DecisionResponse> {
         let response = self.inner.post("systemone", request).await?;
-        Ok(serde_json::from_slice(&response.bytes().await?)?)
+        response::parse(&response.bytes().await?)
     }
 }

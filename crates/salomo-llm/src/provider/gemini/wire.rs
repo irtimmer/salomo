@@ -162,6 +162,4 @@ pub(super) struct GenerateContentResponse {
     pub usage_metadata: Option<UsageMetadata>,
     pub model_version: Option<String>,
     pub response_id: Option<String>,
-    /// Only on errors reported inside a stream.
-    pub error: Option<Value>,
 }
