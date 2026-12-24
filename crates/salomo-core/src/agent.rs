@@ -1,6 +1,6 @@
 //! Agent running the model and its tool calls.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::marker::PhantomData;
 use std::sync::{Mutex, PoisonError};
 
@@ -65,7 +65,8 @@ pub enum Event<'a> {
     },
     /// A complete reply of the assistant, with its logprobs if asked for.
     Reply(&'a Choice),
-    /// The message with the result of a tool call.
+    /// The message with the result of a tool call, reported as soon as the tool
+    /// finishes: not necessarily in the order of the calls.
     ToolResult(&'a Message),
 }
 
@@ -272,7 +273,8 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
             let tools = changed.tools.as_deref().unwrap_or(&self.tools);
             let mut pending: FuturesUnordered<_> = calls
                 .iter()
-                .map(|call| async move {
+                .enumerate()
+                .map(|(index, call)| async move {
                     let request = ToolCallRequest {
                         call,
                         tool: tools.iter().find(|t| t.function.name == call.function.name),
@@ -280,20 +282,22 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
                     };
                     let next = ToolNext::new(&self.middlewares, self);
                     let result = next.run(request, ctx).await?;
-                    Ok::<_, Error>(Message::tool(&call.id, result))
+                    Ok::<_, Error>((index, Message::tool(&call.id, result)))
                 })
                 .collect();
 
             // Reported as soon as each tool finishes, but added afterwards:
-            // the running calls borrow the conversation
-            let mut results = Vec::with_capacity(calls.len());
+            // the running calls borrow the conversation. Kept in the order of the
+            // calls, as some chat templates leave out the call ID, so the model
+            // can only match the results by their position
+            let mut results = BTreeMap::new();
             while let Some(result) = pending.next().await {
-                let message = result?;
+                let (index, message) = result?;
                 events.emit(Event::ToolResult(&message));
-                results.push(message);
+                results.insert(index, message);
             }
             drop(pending);
-            messages.extend(results);
+            messages.extend(results.into_values());
         }
 
         Err(Error::MaxIterations(self.max_iterations))
