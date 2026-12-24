@@ -2,6 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
+use serde_with::skip_serializing_none;
 
 /// How long a model reasons before it answers. Not every model supports every
 /// level.
@@ -27,14 +28,12 @@ pub enum ReasoningEffort {
 ///     .extra("top_k", 40)
 ///     .build();
 /// ```
+#[skip_serializing_none]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelSettings {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub temperature: Option<f32>,
     /// The maximum number of tokens to generate.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub max_tokens: Option<u32>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_effort: Option<ReasoningEffort>,
     /// Options of a specific server, sent as they are: as fields of the
     /// request, or for Gemini of its `generationConfig`. They must not repeat

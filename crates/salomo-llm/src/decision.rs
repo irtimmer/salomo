@@ -6,47 +6,44 @@ use std::collections::BTreeMap;
 use indexmap::IndexMap;
 use serde::{Deserialize, Deserializer, Serialize, de};
 use serde_json::Value;
+use serde_with::skip_serializing_none;
 
 /// A question; `instructions` is a string, object or array.
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Question {
     /// Pick one of the options.
     Choice {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         instructions: Option<Value>,
         /// The options with their (optional) description.
         criteria: IndexMap<String, Option<String>>,
     },
     /// Rate on a scale.
     Score {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         instructions: Option<Value>,
         /// The level descriptions, lowest level first (at least 1, usually 2 to 10).
         criteria: Vec<String>,
     },
     /// Yes/no question, answered with the probability of `true`.
     Noul {
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         instructions: Option<Value>,
-        #[serde(default, skip_serializing_if = "Option::is_none")]
         criteria: Option<NoulCriteria>,
     },
 }
 
+#[skip_serializing_none]
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NoulCriteria {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub r#true: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub r#false: Option<String>,
 }
 
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DecisionRequest {
     /// Not part of the TypeSafe specification, selects the model in llama.cpp
     /// router mode.
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// A value that is not a string is given to the model as JSON text; may be
     /// null for some models.
@@ -93,13 +90,12 @@ pub struct DecisionUsage {
     pub output_tokens: u64,
 }
 
+#[skip_serializing_none]
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DecisionResponse {
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
     /// The answers by the name of their question.
     pub answers: IndexMap<String, Answer>,
-    #[serde(skip_serializing_if = "Option::is_none")]
     pub usage: Option<DecisionUsage>,
 }
 
