@@ -1,10 +1,11 @@
 //! Hooks into the runs of an agent.
 
-use std::borrow::Cow;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use salomo_llm::{ChatCompletion, Message, ModelSettings, ResponseFormat, Tool, ToolCall};
+use salomo_llm::{
+    ChatCompletion, Message, Messages, ModelSettings, ResponseFormat, Tool, ToolCall,
+};
 
 use crate::agent::Result;
 use crate::run::RunContext;
@@ -55,13 +56,12 @@ pub struct ToolCallRequest<'a> {
 pub trait Middleware<C: Sync = ()>: Send + Sync {
     /// Called once at the start of a run with the input messages.
     ///
-    /// Change `messages` with [`Cow::to_mut`], which copies them the first time.
-    /// The changes stay in the conversation, but are undone when the run fails.
-    /// [`RunContext::conversation_state`] is not, so do not rely on it to know
-    /// what was changed.
+    /// Changes to `messages` stay in the conversation, unless the run fails.
+    /// [`RunContext::conversation_state`] is kept even then, so do not rely on it
+    /// to know what was changed.
     async fn before_agent(
         &self,
-        messages: &mut Cow<'_, [Arc<Message>]>,
+        messages: &mut Messages,
         ctx: &RunContext<'_, C>,
     ) -> Result<(), BoxError> {
         Ok(())

@@ -2,7 +2,6 @@
 
 mod builder;
 
-use std::borrow::Cow;
 use std::collections::HashMap;
 use std::marker::PhantomData;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -166,27 +165,29 @@ impl<C: Sync, O: Output> Agent<C, O> {
             state: &State::default(),
             conversation_state: state,
         };
-        let mut input = Cow::Borrowed(messages.as_slice());
+        // Changed on a copy, so that they are left as they were on failure
+        let mut input = messages.clone();
         for middleware in &self.middlewares {
             let result = middleware.before_agent(&mut input, &ctx).await;
             result.map_err(Error::Middleware)?;
         }
 
-        let changed = !std::ptr::eq(&*input, messages.as_slice());
-        let changed = changed.then(|| input.into_owned().into());
-
-        let run = RunMessages::new(messages, changed, self.system_prompt.clone());
+        let prompt = self.system_prompt.iter();
+        let mut run: Messages = prompt.chain(input.iter()).cloned().collect();
+        let start = run.len();
         let events = Events(on_event.map(Mutex::new));
-        let (output, usage) = self.run(run.messages, &mut ctx, &events).await?;
+        let (output, usage) = self.run(&mut run, &mut ctx, &events).await?;
 
         for middleware in self.middlewares.iter().rev() {
-            let result = middleware.after_agent(run.added(), &ctx).await;
+            let result = middleware.after_agent(&run[start..], &ctx).await;
             result.map_err(Error::Middleware)?;
         }
 
-        let start = run.commit();
+        let added = input.len();
+        input.extend(run.drain(start..));
+        *messages = input;
         Ok(Response {
-            messages: &messages[start..],
+            messages: &messages[added..],
             output,
             usage,
         })
@@ -439,64 +440,5 @@ async fn collect_tools<C: Sync>(
 async fn close_all<C: Sync>(toolsets: &mut [Box<dyn ToolSet<C>>]) {
     for toolset in toolsets.iter_mut().rev() {
         toolset.close().await;
-    }
-}
-
-/// The messages during a run, headed by the system prompt.
-///
-/// Dropping it removes the prompt and, unless committed, restores the messages
-/// from before the run.
-struct RunMessages<'m> {
-    messages: &'m mut Messages,
-    /// Those from before the run, if replaced by changed ones.
-    original: Option<Messages>,
-    has_prompt: bool,
-    /// Where the messages added by the run start, not counting the prompt.
-    start: usize,
-    committed: bool,
-}
-
-impl<'m> RunMessages<'m> {
-    fn new(
-        messages: &'m mut Messages,
-        changed: Option<Messages>,
-        system_prompt: Option<Arc<Message>>,
-    ) -> Self {
-        let original = changed.map(|changed| std::mem::replace(messages, changed));
-        let start = messages.len();
-        let has_prompt = system_prompt.is_some();
-        messages.splice(..0, system_prompt);
-        Self {
-            messages,
-            original,
-            has_prompt,
-            start,
-            committed: false,
-        }
-    }
-
-    fn added(&self) -> &[Arc<Message>] {
-        &self.messages[self.start + usize::from(self.has_prompt)..]
-    }
-
-    /// Keeps the messages added by the run, and returns where they start.
-    fn commit(mut self) -> usize {
-        self.committed = true;
-        self.start
-    }
-}
-
-impl Drop for RunMessages<'_> {
-    fn drop(&mut self) {
-        if self.has_prompt {
-            self.messages.remove(0);
-        }
-        if self.committed {
-            return;
-        }
-        match self.original.take() {
-            Some(original) => *self.messages = original,
-            None => self.messages.truncate(self.start),
-        }
     }
 }
