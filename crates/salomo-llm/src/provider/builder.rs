@@ -1,4 +1,4 @@
-//! The HTTP connection of a provider, and building one.
+//! Building a provider, configured from the environment.
 
 use std::env;
 use std::time::Duration;

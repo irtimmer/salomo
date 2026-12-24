@@ -1,14 +1,14 @@
+mod builder;
 mod gemini;
-mod http;
 mod kind;
 mod llamacpp;
 mod openai;
 mod response;
 
 use async_trait::async_trait;
+pub use builder::ProviderBuilder;
 use futures::stream::BoxStream;
 pub use gemini::GeminiProvider;
-pub use http::ProviderBuilder;
 pub use kind::ProviderKind;
 pub use llamacpp::LlamaCppProvider;
 pub use openai::OpenAIProvider;

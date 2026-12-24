@@ -5,7 +5,7 @@ use futures::StreamExt;
 use reqwest::header::{AUTHORIZATION, HeaderName};
 use serde::Serialize;
 
-use super::http::{Api, HttpClient, ProviderBuilder};
+use super::builder::{Api, HttpClient, ProviderBuilder};
 use super::{ChunkStream, LlmProvider, response};
 use crate::messages::{ChatCompletion, ChatCompletionRequest};
 use crate::{Result, sse};

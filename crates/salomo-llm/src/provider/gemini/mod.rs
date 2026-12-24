@@ -17,7 +17,7 @@ use self::wire::{
     FunctionResponse, GenerateContentRequest, GenerateContentResponse, GenerationConfig, Part,
     ThinkingConfig, ThinkingLevel, ToolConfig, UsageMetadata,
 };
-use super::http::{Api, HttpClient, ProviderBuilder};
+use super::builder::{Api, HttpClient, ProviderBuilder};
 use super::{ChunkStream, LlmProvider, response};
 use crate::messages::{
     ChatCompletion, ChatCompletionChunk, ChatCompletionRequest, ChunkChoice,

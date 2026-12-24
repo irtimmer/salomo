@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use futures::{StreamExt, stream};
 use serde_json::{Value, json};
 
-use super::http::{Api, ProviderBuilder};
+use super::builder::{Api, ProviderBuilder};
 use super::openai::BEARER;
 use super::{ChunkStream, DecisionProvider, LlmProvider, OpenAIProvider, response};
 use crate::Result;
