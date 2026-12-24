@@ -6,6 +6,8 @@ use std::fmt::{self, Write};
 use salomo_llm::{FunctionDefinition, Tool};
 use serde_json::{Map, Value};
 
+use super::value::from_json;
+
 const HEADER: &str = "from typing import Any, Literal, NotRequired, TypedDict\n\n\n";
 
 /// Schemas nested deeper than this are described as `Any`.
@@ -338,11 +340,11 @@ impl TypeBuilder<'_> {
         } else {
             let fields: Vec<_> = fields
                 .iter()
-                .map(|(name, kind, _)| format!("{}: {kind}", string(name)))
+                .map(|(name, kind, _)| format!("{}: {kind}", repr(name.as_str())))
                 .collect();
             code += &format!(
                 "{class} = TypedDict({}, {{{}}})\n",
-                string(&class),
+                repr(class.as_str()),
                 fields.join(", ")
             );
         }
@@ -410,19 +412,11 @@ fn required(schema: Option<&Map<String, Value>>) -> HashSet<&str> {
 }
 
 fn literal(value: &Value) -> Option<String> {
-    match value {
-        Value::Null => Some("None".to_owned()),
-        Value::Bool(true) => Some("True".to_owned()),
-        Value::Bool(false) => Some("False".to_owned()),
-        Value::Number(number) => Some(number.to_string()),
-        Value::String(text) => Some(string(text)),
-        Value::Array(_) | Value::Object(_) => None,
-    }
+    (!value.is_array() && !value.is_object()).then(|| repr(value.clone()))
 }
 
-/// A Python string: the escapes of JSON mean the same in Python.
-fn string(text: &str) -> String {
-    Value::from(text).to_string()
+fn repr(value: impl Into<Value>) -> String {
+    from_json(value.into()).as_ref().py_repr()
 }
 
 fn one_line(text: Option<&Value>) -> String {

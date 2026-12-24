@@ -34,8 +34,8 @@ use stubs::{Function, Stubs};
 const TOOL_NAME: &str = "execute_python";
 
 /// The modules of Monty that are of use without access to the system.
-const MODULES: &str = "asyncio, collections, copy, csv, dataclasses, datetime, decimal, \
-functools, itertools, json, math, random, re, statistics, typing";
+const MODULES: &str = "asyncio, collections, datetime, decimal, functools, itertools, json, math, \
+re, statistics, typing";
 
 /// Printing more than this, or four times the maximum output if that is more,
 /// is not kept.
@@ -439,13 +439,17 @@ fn describe(stubs: &Stubs, persist: bool) -> String {
         "Each run starts fresh: variables do not persist between runs."
     };
     if stubs.functions.is_empty() {
+        let state = if persist {
+            format!(" {state}")
+        } else {
+            String::new()
+        };
         return format!(
             "\
 Run Python code in a restricted sandbox, e.g. for calculations or text processing.
 - Write a script; the value of the last expression is returned, `print()` output as well.
 - There is no file system, network, environment, subprocess or package access. Only these \
-modules can be imported: {MODULES}.
-- {state}"
+modules can be imported: {MODULES}.{state}"
         );
     }
 
@@ -465,14 +469,11 @@ what this one shows you.
 How the code runs:
 - Write a script, not a function: statements run top to bottom and `await` works at the \
 top level. Every tool function is async, so always `await` it.
-- The tool functions already exist: call them directly, never define or simulate them \
-yourself.
 - The value of the last expression is returned, like in a notebook cell; `print()` output \
 is returned as well. {state}
 - Tool results are parsed from JSON when possible (dict, list, ...), otherwise they are \
-returned as a string. A failing tool call raises an exception that you can catch; \
-one that was not allowed raises PermissionError.
-- The code may be type checked against the signatures below before it runs; if the check \
+returned as a string. A failing tool call raises an exception that you can catch.
+- The code is type checked against the signatures below before it runs; if the check \
 fails, nothing runs and you get the errors.
 - The sandbox is a restricted Python interpreter: there is no file system, network, \
 environment, subprocess or package access. Only these modules can be imported: {MODULES}. \

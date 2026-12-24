@@ -17,7 +17,7 @@ pub fn parse(text: &str) -> MontyObject {
     serde_json::from_str(text).map_or_else(|_| MontyObject::string(text), from_json)
 }
 
-fn from_json(value: Value) -> MontyObject {
+pub fn from_json(value: Value) -> MontyObject {
     match value {
         Value::Null => MontyObject::none(),
         Value::Bool(value) => MontyObject::bool(value),
