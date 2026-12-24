@@ -3,7 +3,7 @@
 use console::style;
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
-use salomo_core::{Agent, Output};
+use salomo_core::{Agent, Conversation, Output};
 use salomo_llm::{LlmProvider, Message};
 
 use crate::render::{Renderer, StreamPrinter, render_tools};
@@ -11,13 +11,13 @@ use crate::render::{Renderer, StreamPrinter, render_tools};
 /// Chats with `agent` until the user types `/exit` or `/quit`, or ends the
 /// input with Ctrl-D or Ctrl-C. `/tools` lists the tools of the agent.
 ///
-/// `messages` is the history to continue, e.g. a system message, and holds
-/// the whole conversation afterwards. Agent errors are shown and drop the
-/// failed turn; only errors reading the input end the chat.
+/// `conversation` is the one to continue, e.g. with only a system message.
+/// Agent errors are shown and drop the failed turn; only errors reading the
+/// input end the chat.
 pub async fn chat<P, C, O>(
     agent: &Agent<P, C, O>,
     ctx: &C,
-    messages: &mut Vec<Message>,
+    conversation: &mut Conversation,
     renderer: &Renderer,
 ) -> Result<(), ReadlineError>
 where
@@ -46,20 +46,20 @@ where
             _ => {}
         }
 
-        messages.push(Message::user(text));
-        if let Err(e) = ask(agent, ctx, messages, renderer).await {
-            messages.pop();
+        conversation.messages.push(Message::user(text));
+        if let Err(e) = ask(agent, ctx, conversation, renderer).await {
+            conversation.messages.pop();
             print_error(&e);
         }
     }
 }
 
-/// Runs `agent` once on `messages`, printing what `renderer` shows of its
+/// Runs `agent` once on `conversation`, printing what `renderer` shows of its
 /// replies and tool results as they come in, and the token usage. Returns the output of the run.
 pub async fn ask<P, C, O>(
     agent: &Agent<P, C, O>,
     ctx: &C,
-    messages: &mut Vec<Message>,
+    conversation: &mut Conversation,
     renderer: &Renderer,
 ) -> salomo_core::Result<O>
 where
@@ -69,7 +69,7 @@ where
 {
     let mut printer = StreamPrinter::new(renderer);
     let response = agent
-        .invoke_streaming(messages, ctx, |event| printer.on_event(event))
+        .invoke_streaming(conversation, ctx, |event| printer.on_event(event))
         .await?;
     let timings = printer.finish();
     if let Some(usage) = &response.usage {

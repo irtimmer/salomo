@@ -65,8 +65,8 @@ impl<P: LlmProvider, C: Sync + 'static, O: Output> AgentBuilder<P, C, O> {
 
     /// Sends `prompt` as a system message ahead of the conversation.
     ///
-    /// It is part of every model call, but never of the `messages` passed to
-    /// [`Agent::invoke`], nor seen by [`Middleware::before_agent`]. A system
+    /// It is part of every model call, but never of the conversation passed
+    /// to [`Agent::invoke`], nor seen by [`Middleware::before_agent`]. A system
     /// message already in there is sent after it.
     pub fn system_prompt(mut self, prompt: impl Into<String>) -> Self {
         self.agent.system_prompt = Some(Message::system(prompt.into()));

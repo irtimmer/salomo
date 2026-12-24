@@ -1,8 +1,29 @@
-//! What belongs to one run of an agent.
+//! The data of a run of an agent and of its conversation.
 
 use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+
+use salomo_llm::Message;
+
+/// A conversation with an agent, continued by every run on it.
+///
+/// Create one from its messages: `Conversation::from(vec![Message::user("Hi")])`.
+#[derive(Debug, Default)]
+pub struct Conversation {
+    pub messages: Vec<Message>,
+    /// Data of the middlewares, see [`RunContext::conversation_state`].
+    pub state: State,
+}
+
+impl From<Vec<Message>> for Conversation {
+    fn from(messages: Vec<Message>) -> Self {
+        Self {
+            messages,
+            state: State::default(),
+        }
+    }
+}
 
 /// The run a [`Middleware`](crate::Middleware) is called for.
 #[derive(Debug)]
@@ -17,6 +38,9 @@ pub struct RunContext<'a, C = ()> {
     pub step: usize,
     /// Data of the middlewares, dropped when the run ends.
     pub state: &'a State,
+    /// Data of the middlewares, kept for the next runs of the conversation.
+    /// Unlike the messages, it is not restored when a run fails.
+    pub conversation_state: &'a State,
 }
 
 /// Holds one value of every type.

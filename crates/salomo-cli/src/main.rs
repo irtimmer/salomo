@@ -3,7 +3,7 @@ use std::process::ExitCode;
 
 use clap::Parser;
 use salomo_cli::{McpConfig, ModelSpec, Renderer, chat, print_error};
-use salomo_core::Agent;
+use salomo_core::{Agent, Conversation};
 use salomo_llm::{Message, MixtureModel};
 use salomo_middleware::CodeMode;
 use salomo_middleware::code_mode::{Pool, PoolConfig};
@@ -89,12 +89,13 @@ async fn run(args: Args) -> Result<(), BoxError> {
     }
     let agent = agent.build().await?;
 
-    let mut messages: Vec<_> = args.system.map(Message::system).into_iter().collect();
+    let system: Vec<_> = args.system.map(Message::system).into_iter().collect();
+    let mut conversation = Conversation::from(system);
     let renderer = Renderer::default()
         .show_reasoning(args.show_reasoning)
         .show_tools(args.show_tools)
         .show_speeds(args.moa.is_empty());
-    let result = chat(&agent, &(), &mut messages, &renderer).await;
+    let result = chat(&agent, &(), &mut conversation, &renderer).await;
     agent.close().await;
     Ok(result?)
 }

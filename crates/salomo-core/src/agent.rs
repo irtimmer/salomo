@@ -22,7 +22,7 @@ use crate::middleware::{
     Middleware, ModelEndpoint, ModelNext, ModelRequest, ToolCallRequest, ToolEndpoint, ToolNext,
 };
 use crate::output::Output;
-use crate::run::{RunContext, State};
+use crate::run::{Conversation, RunContext, State};
 use crate::tools::{BoxError, ToolResult, ToolSet};
 
 #[derive(Debug, thiserror::Error)]
@@ -121,40 +121,43 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
 
     /// Runs the model until it answers without calling tools.
     ///
-    /// Appends the assistant and tool messages of this run to `messages` and
-    /// returns them with the parsed final reply. On error, or when the
-    /// returned future is dropped before it finishes, `messages` is left as
-    /// it was, except for changes by [`Middleware::before_agent`].
+    /// Appends the assistant and tool messages of this run to `conversation`
+    /// and returns them with the parsed final reply. On error, or when the
+    /// returned future is dropped before it finishes, its messages are left as
+    /// they were, except for changes by [`Middleware::before_agent`].
     pub async fn invoke<'m>(
         &self,
-        messages: &'m mut Vec<Message>,
+        conversation: &'m mut Conversation,
         ctx: &C,
     ) -> Result<Response<'m, O>> {
-        self.run_guarded(messages, ctx, None).await
+        self.run_guarded(conversation, ctx, None).await
     }
 
     /// Like [`Agent::invoke`], streaming the replies and reporting the
     /// progress to `on_event`.
     pub async fn invoke_streaming<'m>(
         &self,
-        messages: &'m mut Vec<Message>,
+        conversation: &'m mut Conversation,
         ctx: &C,
         mut on_event: impl FnMut(Event<'_>) + Send,
     ) -> Result<Response<'m, O>> {
-        self.run_guarded(messages, ctx, Some(&mut on_event)).await
+        self.run_guarded(conversation, ctx, Some(&mut on_event))
+            .await
     }
 
     async fn run_guarded<'m>(
         &self,
-        messages: &'m mut Vec<Message>,
+        conversation: &'m mut Conversation,
         context: &C,
         on_event: Option<OnEvent<'_>>,
     ) -> Result<Response<'m, O>> {
+        let Conversation { messages, state } = conversation;
         let mut ctx = RunContext {
             context,
             run_id: &Uuid::new_v4().to_string(),
             step: 0,
             state: &State::default(),
+            conversation_state: state,
         };
         for middleware in &self.middlewares {
             let result = middleware.before_agent(messages, &ctx).await;

@@ -41,7 +41,8 @@ pub struct ToolCallRequest<'a> {
 /// `after_agent` runs last. An error from any hook ends the run.
 ///
 /// One middleware serves all runs, also at the same time: keep what belongs to a
-/// run in [`RunContext::state`].
+/// run in [`RunContext::state`], and what the next runs of the conversation need
+/// in [`RunContext::conversation_state`].
 ///
 /// To change a request, pass on a new one borrowing the changed data:
 ///

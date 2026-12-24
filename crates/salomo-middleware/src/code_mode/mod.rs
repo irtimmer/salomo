@@ -19,12 +19,10 @@ use futures::lock::Mutex;
 use monty_pool::{Checkout, PoolError, ReplConfig, ResumeValue};
 use monty_types::{ExcType, MontyException, TypeCheckingConfig, TypeCheckingFormat};
 use salomo_core::{
-    BoxError, Error, Middleware, ModelNext, ModelRequest, Result, RunContext, ToolCallRequest,
-    ToolNext, ToolResult,
+    Error, Middleware, ModelNext, ModelRequest, Result, RunContext, ToolCallRequest, ToolNext,
+    ToolResult,
 };
-use salomo_llm::{
-    ChatCompletion, FunctionCall, FunctionDefinition, FunctionType, Message, Tool, ToolCall,
-};
+use salomo_llm::{ChatCompletion, FunctionCall, FunctionDefinition, FunctionType, Tool, ToolCall};
 use serde_json::{Value, json};
 
 pub use monty_pool::{Pool, PoolConfig};
@@ -69,19 +67,17 @@ pub struct CodeMode {
     persist: bool,
 }
 
-/// What is kept during a run, by the name of the code tool: an agent can have
-/// several of these middlewares.
+/// The code tools last offered in a run, as a call only has the definition of
+/// the tool. By name: an agent can have several of these middlewares.
 #[derive(Default)]
-struct RunStates(std::sync::Mutex<HashMap<String, Arc<RunState>>>);
+struct CodeTools(std::sync::Mutex<HashMap<String, Arc<CodeTool>>>);
 
+/// The sessions to continue in a conversation, by the name of the code tool.
+///
+/// One is taken out while it is used, so that it ends with its worker if the
+/// run is cancelled.
 #[derive(Default)]
-struct RunState {
-    /// The last one offered: the call only has the code tool itself.
-    code_tool: std::sync::Mutex<Option<Arc<CodeTool>>>,
-    /// The session to continue. Taken out while it is used, so that it ends
-    /// with its worker if the run is cancelled.
-    session: Mutex<Option<Session>>,
-}
+struct Sessions(std::sync::Mutex<HashMap<String, Arc<Mutex<Option<Session>>>>>);
 
 /// The tool running code, for a list of tools.
 struct CodeTool {
@@ -148,23 +144,23 @@ impl CodeMode {
         self
     }
 
-    /// Keeps variables, functions and imports for the next scripts of the same
-    /// run of the agent. Its scripts then run one at a time.
+    /// Keeps variables, functions and imports for the next scripts of the
+    /// [`Conversation`](salomo_core::Conversation), which then run one at a
+    /// time.
+    ///
+    /// Each conversation holds a worker from its first script until it is
+    /// dropped. When all [`max_processes`](PoolConfig::max_processes) of the
+    /// pool are held, a script in another conversation waits for one.
     pub fn persist(mut self, persist: bool) -> Self {
         self.persist = persist;
         self
     }
 
-    fn run_state<C>(&self, ctx: &RunContext<'_, C>) -> Arc<RunState> {
-        let states = ctx.state.get_or_default::<RunStates>();
-        let mut states = lock(&states.0);
-        states.entry(self.tool_name.clone()).or_default().clone()
-    }
-
     /// The code tool for these tools, kept until the tools change.
-    fn code_tool(&self, state: &RunState, tools: Vec<Tool>) -> Arc<CodeTool> {
-        let mut current = lock(&state.code_tool);
-        match &*current {
+    fn code_tool<C>(&self, ctx: &RunContext<'_, C>, tools: Vec<Tool>) -> Arc<CodeTool> {
+        let code_tools = ctx.state.get_or_default::<CodeTools>();
+        let mut code_tools = lock(&code_tools.0);
+        match code_tools.get(&self.tool_name) {
             Some(code_tool) if code_tool.tools == tools => code_tool.clone(),
             _ => {
                 let stubs = Stubs::new(&tools);
@@ -186,7 +182,8 @@ impl CodeMode {
                     },
                 };
                 let code_tool = Arc::new(CodeTool { tools, stubs, tool });
-                current.insert(code_tool).clone()
+                code_tools.insert(self.tool_name.clone(), code_tool.clone());
+                code_tool
             }
         }
     }
@@ -211,8 +208,12 @@ impl CodeMode {
             return Ok(response);
         }
 
-        let state = self.run_state(ctx);
-        let mut kept = state.session.lock().await;
+        let sessions = ctx.conversation_state.get_or_default::<Sessions>();
+        let session = lock(&sessions.0)
+            .entry(self.tool_name.clone())
+            .or_default()
+            .clone();
+        let mut kept = session.lock().await;
         // Other signatures cannot be checked together with the old code
         let session = kept
             .take()
@@ -356,15 +357,6 @@ impl CodeMode {
 
 #[async_trait]
 impl<C: Sync> Middleware<C> for CodeMode {
-    async fn after_agent(&self, _: &[Message], ctx: &RunContext<'_, C>) -> Result<(), BoxError> {
-        let session = self.run_state(ctx).session.lock().await.take();
-        if let Some(session) = session {
-            // Gives the worker back; the run is complete even if that fails
-            let _ = session.checkout.finish().await;
-        }
-        Ok(())
-    }
-
     async fn wrap_model(
         &self,
         request: ModelRequest<'_>,
@@ -382,7 +374,7 @@ impl<C: Sync> Middleware<C> for CodeMode {
             return Err(Error::Middleware(message.into()));
         }
 
-        tools.push(self.code_tool(&self.run_state(ctx), selected).tool.clone());
+        tools.push(self.code_tool(ctx, selected).tool.clone());
         let request = ModelRequest {
             tools: &tools,
             ..request
@@ -397,10 +389,13 @@ impl<C: Sync> Middleware<C> for CodeMode {
         next: ToolNext<'_, C>,
     ) -> Result<ToolResult> {
         let function = &request.call.function;
-        let code_tool = lock(&self.run_state(ctx).code_tool).clone();
-        let code_tool = match code_tool {
-            Some(code_tool) if function.name == self.tool_name => code_tool,
-            _ => return next.run(request, ctx).await,
+        if function.name != self.tool_name {
+            return next.run(request, ctx).await;
+        }
+        let code_tools = ctx.state.get_or_default::<CodeTools>();
+        let code_tool = lock(&code_tools.0).get(&self.tool_name).cloned();
+        let Some(code_tool) = code_tool else {
+            return next.run(request, ctx).await;
         };
 
         let arguments: Value = match serde_json::from_str(&function.arguments) {
