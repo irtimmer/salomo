@@ -2,6 +2,7 @@
 
 mod builder;
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap};
 use std::marker::PhantomData;
 use std::sync::{Mutex, PoisonError};
@@ -132,7 +133,7 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
     /// Appends the assistant and tool messages of this run to `conversation`
     /// and returns them with the parsed final reply. On error, or when the
     /// returned future is dropped before it finishes, its messages are left as
-    /// they were, except for changes by [`Middleware::before_agent`].
+    /// they were.
     pub async fn invoke<'m>(
         &self,
         conversation: &'m mut Conversation,
@@ -167,12 +168,16 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
             state: &State::default(),
             conversation_state: state,
         };
+        let mut input = Cow::Borrowed(messages.as_slice());
         for middleware in &self.middlewares {
-            let result = middleware.before_agent(messages, &ctx).await;
+            let result = middleware.before_agent(&mut input, &ctx).await;
             result.map_err(Error::Middleware)?;
         }
 
-        let mut guard = RunMessages::new(messages, self.system_prompt.clone());
+        let changed = !std::ptr::eq(&*input, messages.as_slice());
+        let changed = changed.then(|| input.into_owned());
+
+        let mut guard = RunMessages::new(messages, changed, self.system_prompt.clone());
         let events = Events(on_event.map(Mutex::new));
         let (output, usage) = self.run(guard.all(), &mut ctx, &events).await?;
 
@@ -449,18 +454,26 @@ fn first_choice(completion: ChatCompletion) -> Result<Choice> {
 /// Unless committed, dropping it restores the messages from before the run.
 struct RunMessages<'m> {
     messages: Option<&'m mut Vec<Message>>,
+    /// Those from before the run, if replaced by changed ones.
+    original: Option<Vec<Message>>,
     has_prompt: bool,
     /// Where the messages added by the run start.
     start: usize,
 }
 
 impl<'m> RunMessages<'m> {
-    fn new(messages: &'m mut Vec<Message>, system_prompt: Option<Message>) -> Self {
+    fn new(
+        messages: &'m mut Vec<Message>,
+        changed: Option<Vec<Message>>,
+        system_prompt: Option<Message>,
+    ) -> Self {
+        let original = changed.map(|changed| std::mem::replace(messages, changed));
         let has_prompt = system_prompt.is_some();
         messages.splice(..0, system_prompt);
         Self {
             start: messages.len(),
             messages: Some(messages),
+            original,
             has_prompt,
         }
     }
@@ -486,11 +499,16 @@ impl<'m> RunMessages<'m> {
 
 impl Drop for RunMessages<'_> {
     fn drop(&mut self) {
-        if let Some(messages) = self.messages.take() {
-            messages.truncate(self.start);
-            if self.has_prompt {
-                messages.remove(0);
-            }
+        let Some(messages) = self.messages.take() else {
+            return;
+        };
+        if let Some(original) = self.original.take() {
+            *messages = original;
+            return;
+        }
+        messages.truncate(self.start);
+        if self.has_prompt {
+            messages.remove(0);
         }
     }
 }
