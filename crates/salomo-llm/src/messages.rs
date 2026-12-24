@@ -40,7 +40,6 @@ pub enum FunctionType {
 pub struct FunctionDefinition {
     pub name: String,
     pub description: Option<String>,
-    /// JSON Schema.
     pub parameters: Option<Map<String, Value>>,
     pub strict: Option<bool>,
 }
@@ -98,7 +97,6 @@ pub enum ToolChoice {
 pub struct JsonSchema {
     pub name: String,
     pub description: Option<String>,
-    /// JSON Schema.
     pub schema: Option<Map<String, Value>>,
     pub strict: Option<bool>,
 }
@@ -147,7 +145,6 @@ pub struct ToolCall {
     pub extra_content: Option<Value>,
 }
 
-/// A piece of the content of a message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ContentPart {
@@ -206,14 +203,12 @@ pub enum Message {
         content: MessageContent,
     },
     Assistant(AssistantMessage),
-    /// The result of a tool call.
     Tool {
         tool_call_id: String,
         content: MessageContent,
     },
 }
 
-/// A reply of a model.
 #[skip_serializing_none]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AssistantMessage {
@@ -274,7 +269,6 @@ pub struct CompletionOptions<'a> {
     /// What is not set comes from the settings of the model.
     #[serde(flatten)]
     pub settings: ModelSettings,
-    /// Return the log probabilities of the generated tokens.
     pub logprobs: Option<bool>,
     pub top_logprobs: Option<u32>,
     /// Left out when empty, as some servers reject an empty list.
@@ -328,7 +322,6 @@ impl AddAssign for Usage {
 pub struct TopLogprob {
     pub token: String,
     pub logprob: f64,
-    /// UTF-8 bytes of the token.
     pub bytes: Option<Vec<u8>>,
 }
 
@@ -336,7 +329,6 @@ pub struct TopLogprob {
 pub struct TokenLogprob {
     pub token: String,
     pub logprob: f64,
-    /// UTF-8 bytes of the token.
     pub bytes: Option<Vec<u8>>,
     #[serde(default)]
     pub top_logprobs: Vec<TopLogprob>,

@@ -16,7 +16,6 @@ pub trait Output: Sized + Send {
     fn parse(content: &str) -> Result<Self, serde_json::Error>;
 }
 
-/// Plain text, without a response format.
 impl Output for String {
     fn response_format() -> Option<ResponseFormat> {
         None

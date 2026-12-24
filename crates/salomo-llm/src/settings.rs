@@ -1,5 +1,3 @@
-//! Settings of a model.
-
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use serde_with::skip_serializing_none;
@@ -32,7 +30,6 @@ pub enum ReasoningEffort {
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ModelSettings {
     pub temperature: Option<f32>,
-    /// The maximum number of tokens to generate.
     pub max_tokens: Option<u32>,
     pub reasoning_effort: Option<ReasoningEffort>,
     /// Options of a specific server, sent as they are: as fields of the
@@ -61,7 +58,6 @@ impl ModelSettings {
     }
 }
 
-/// Builds [`ModelSettings`].
 #[derive(Debug, Clone, Default)]
 pub struct ModelSettingsBuilder {
     settings: ModelSettings,
@@ -73,7 +69,6 @@ impl ModelSettingsBuilder {
         self
     }
 
-    /// The maximum number of tokens to generate.
     pub fn max_tokens(mut self, max_tokens: u32) -> Self {
         self.settings.max_tokens = Some(max_tokens);
         self

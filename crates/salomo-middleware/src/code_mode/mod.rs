@@ -79,7 +79,6 @@ struct CodeTools(std::sync::Mutex<HashMap<String, Arc<CodeTool>>>);
 #[derive(Default)]
 struct Sessions(std::sync::Mutex<HashMap<String, Arc<Mutex<Option<Session>>>>>);
 
-/// The tool running code, for a list of tools.
 struct CodeTool {
     tools: Vec<Tool>,
     stubs: Stubs,

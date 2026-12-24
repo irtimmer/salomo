@@ -1,5 +1,3 @@
-//! Providers chosen at runtime.
-
 use std::fmt;
 use std::str::FromStr;
 use std::sync::Arc;
@@ -26,7 +24,6 @@ impl ProviderKind {
         }
     }
 
-    /// Creates a provider of this kind configured from the environment.
     pub fn provider_from_env(self) -> Result<Arc<dyn LlmProvider>> {
         Ok(match self {
             Self::OpenAI => Arc::new(OpenAIProvider::from_env()?),
@@ -42,7 +39,6 @@ impl fmt::Display for ProviderKind {
     }
 }
 
-/// The name is not one of [`ProviderKind::ALL`].
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("unknown provider {0:?}, expected one of: openai, llamacpp, gemini")]
 pub struct UnknownProvider(pub String);

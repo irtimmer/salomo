@@ -13,7 +13,6 @@ use super::value::to_json;
 /// The size of the arguments of one tool call.
 const MAX_ARGUMENTS: usize = 16 * 1024 * 1024;
 
-/// Why a script stopped early.
 pub enum Stop {
     /// It failed, or its sandbox did.
     Script(PoolError),

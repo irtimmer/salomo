@@ -28,19 +28,13 @@ If calling a tool is the best next step, make that tool call yourself; the propo
 
 /// A provider answering each request with several models.
 ///
-/// All proposers answer the request in parallel. In each extra round they
-/// answer it again, with the answers of the previous round in the system
-/// prompt. The aggregator then merges the last answers into the reply.
+/// All proposers answer in parallel, in each extra round again with the answers
+/// of the previous one. The aggregator merges the last answers into the reply,
+/// and is the only one whose tool calls, stream and logprobs are used. Proposers
+/// that fail are left out, unless all of them do.
 ///
-/// Proposers only propose tool calls: those of the aggregator are the only
-/// ones in the reply. It is also the only one streamed and asked for logprobs;
-/// the usage is that of all models together. Proposers that fail are left
-/// out, unless all of them do. Without proposers the aggregator answers alone.
-///
-/// Every model uses its own settings; those of the mixture as a [`ChatModel`]
-/// go before them, for all models.
-///
-/// Convert it into a [`ChatModel`] to use it as any other model:
+/// Convert it into a [`ChatModel`] to use it as any other model. The settings of
+/// that one go before those of the models in the mixture:
 ///
 /// ```ignore
 /// let mixture = MixtureModel::new(aggregator).proposer(a).proposer(b);
@@ -65,7 +59,6 @@ impl MixtureModel {
         }
     }
 
-    /// Adds a proposer.
     pub fn proposer(mut self, model: ChatModel) -> Self {
         self.proposers.push(model);
         self

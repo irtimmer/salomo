@@ -1,5 +1,3 @@
-//! Rendering messages to the terminal.
-
 use std::time::{Duration, Instant};
 
 use console::{StyledObject, measure_text_width, style, truncate_str};
@@ -36,13 +34,11 @@ impl Default for Renderer {
 }
 
 impl Renderer {
-    /// Whether to show the reasoning of the model.
     pub fn show_reasoning(mut self, show: bool) -> Self {
         self.show_reasoning = show;
         self
     }
 
-    /// Whether to show the tool calls and their results.
     pub fn show_tools(mut self, show: bool) -> Self {
         self.show_tools = show;
         self
@@ -281,9 +277,7 @@ pub struct Timings {
     pub replies: u64,
 }
 
-/// The reply being received.
 struct Progress {
-    /// When the model was called.
     start: Instant,
     /// When the first and the last token came in.
     received: Option<(Instant, Instant)>,
@@ -312,20 +306,17 @@ impl Progress {
     }
 }
 
-/// Shows the message being streamed in a live area and prints each message
-/// once it is complete. Below it a spinner shows the tokens received so far, or
-/// the tools that are running.
+/// Shows the message being streamed above a spinner with the progress, and
+/// prints each message once it is complete.
 ///
 /// Pass its [`on_event`](StreamPrinter::on_event) to
-/// [`Agent::invoke_streaming`](salomo_core::Agent::invoke_streaming). When the
-/// printer is dropped, the live area is cleared and a message that was not
-/// completed is printed as far as it came.
+/// [`Agent::invoke_streaming`](salomo_core::Agent::invoke_streaming). Dropping it
+/// prints a message that was not completed as far as it came.
 pub struct StreamPrinter<'r> {
     renderer: &'r Renderer,
     bar: ProgressBar,
     progress: Progress,
     timings: Timings,
-    /// The message being streamed, as rendered so far.
     partial: String,
     /// The calls without a result yet.
     running: Vec<ToolCall>,
@@ -353,7 +344,6 @@ impl<'r> StreamPrinter<'r> {
         self.timings
     }
 
-    /// Shows the message being streamed with the status below it.
     fn update(&self) {
         let text = &self.partial;
         let mut status = String::new();

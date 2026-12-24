@@ -63,7 +63,6 @@ impl ChoiceLogprobs {
 }
 
 impl AssistantMessage {
-    /// Merges a streamed delta into this message.
     pub fn apply_delta(&mut self, delta: &Delta) {
         if let Some(content) = &delta.content {
             self.content.get_or_insert_default().push_str(content);

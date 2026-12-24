@@ -1,5 +1,3 @@
-//! Tools the agent can call.
-
 pub mod function;
 #[cfg(feature = "mcp")]
 pub mod mcp;
@@ -20,15 +18,11 @@ pub use mcp::McpToolSet;
 
 use crate::schema;
 
-/// Error returned by a tool or toolset.
 pub type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-/// The outcome of a tool call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolResult {
-    /// What the tool returned.
     Success(String),
-    /// Why the call failed.
     Failed(String),
     /// Why the call was not allowed; the tool did not run.
     Refused(String),
@@ -43,7 +37,6 @@ impl ToolResult {
         }
     }
 
-    /// Changes the text, keeping the kind of outcome.
     pub fn map(self, f: impl FnOnce(String) -> String) -> Self {
         match self {
             Self::Success(text) => Self::Success(f(text)),
@@ -118,7 +111,6 @@ fn describe<C, T: Tool<C>>(tool: &T) -> llm::Tool {
     llm::Tool::new(tool.name(), description, schema)
 }
 
-/// A toolset of local [`Tool`]s.
 pub struct Tools<C = ()>(Vec<(llm::Tool, Box<dyn DynTool<C>>)>);
 
 impl<C: Sync> Tools<C> {

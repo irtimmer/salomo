@@ -89,7 +89,6 @@ impl McpConfig {
         })
     }
 
-    /// Connects to all servers, giving a toolset for each.
     pub async fn connect<C: Sync>(&self) -> Result<Vec<Box<dyn ToolSet<C>>>, McpError> {
         let mut toolsets: Vec<Box<dyn ToolSet<C>>> = Vec::new();
         for (name, server) in &self.servers {

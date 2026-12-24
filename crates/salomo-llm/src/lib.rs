@@ -21,7 +21,6 @@ pub use provider::{
 };
 pub use settings::{ModelSettings, ModelSettingsBuilder, ReasoningEffort};
 
-/// Default request timeout of the providers.
 pub const DEFAULT_TIMEOUT: Duration = Duration::from_secs(600);
 
 #[derive(Debug, thiserror::Error)]
@@ -30,7 +29,6 @@ pub enum Error {
     InvalidApiKey,
     #[error(transparent)]
     Http(#[from] reqwest::Error),
-    /// The connection failed during a stream.
     #[error(transparent)]
     Stream(#[from] std::io::Error),
     #[error("invalid response: {0}")]

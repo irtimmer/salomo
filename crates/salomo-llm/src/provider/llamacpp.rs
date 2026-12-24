@@ -34,7 +34,6 @@ impl LlamaCppProvider {
         })
     }
 
-    /// Creates a provider configured from the environment.
     pub fn from_env() -> Result<Self> {
         Self::builder().build()
     }

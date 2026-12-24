@@ -1,5 +1,3 @@
-//! LLM providers.
-
 mod gemini;
 mod http;
 mod kind;
@@ -19,7 +17,6 @@ use crate::Result;
 use crate::decision::{DecisionRequest, DecisionResponse};
 use crate::messages::{ChatCompletion, ChatCompletionChunk, ChatCompletionRequest};
 
-/// The chunks of a streamed completion.
 pub type ChunkStream = BoxStream<'static, Result<ChatCompletionChunk>>;
 
 #[async_trait]
@@ -29,7 +26,6 @@ pub trait LlmProvider: Send + Sync {
     async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream>;
 }
 
-/// A provider of decision models.
 #[async_trait]
 pub trait DecisionProvider: Send + Sync {
     async fn decide(&self, request: &DecisionRequest) -> Result<DecisionResponse>;

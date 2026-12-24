@@ -1,5 +1,3 @@
-//! Building an agent.
-
 use std::collections::HashMap;
 use std::marker::PhantomData;
 
@@ -12,7 +10,6 @@ use crate::tools::{Tool, ToolSet, Tools};
 
 const DEFAULT_MAX_ITERATIONS: usize = 20;
 
-/// Builds an [`Agent`], see [`Agent::builder`].
 pub struct AgentBuilder<C: Sync = (), O = String> {
     /// Without its tools, as listing them can fail.
     agent: Agent<C, O>,
@@ -40,7 +37,6 @@ impl<C: Sync> AgentBuilder<C> {
 }
 
 impl<C: Sync + 'static, O: Output> AgentBuilder<C, O> {
-    /// Adds a local tool.
     pub fn tool(mut self, tool: impl Tool<C> + 'static) -> Self {
         self.tools = self.tools.with(tool);
         self
@@ -51,7 +47,6 @@ impl<C: Sync + 'static, O: Output> AgentBuilder<C, O> {
         self.toolsets([Box::new(toolset) as Box<dyn ToolSet<C>>])
     }
 
-    /// Adds the tools of several toolsets.
     pub fn toolsets(mut self, toolsets: impl IntoIterator<Item = Box<dyn ToolSet<C>>>) -> Self {
         self.agent.toolsets.extend(toolsets);
         self

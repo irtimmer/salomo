@@ -1,5 +1,3 @@
-//! Models bound to a provider.
-
 use std::sync::Arc;
 
 use serde_json::Value;

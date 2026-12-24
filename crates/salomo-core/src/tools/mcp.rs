@@ -1,5 +1,3 @@
-//! Tools of MCP servers.
-
 use std::collections::HashMap;
 use std::process::Command;
 
@@ -22,7 +20,6 @@ pub struct McpToolSet {
 }
 
 impl McpToolSet {
-    /// Connects over any MCP transport.
     pub async fn connect<T, E, A>(transport: T) -> Result<Self, BoxError>
     where
         T: IntoTransport<RoleClient, E, A>,

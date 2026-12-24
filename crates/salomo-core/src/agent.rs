@@ -50,7 +50,6 @@ pub enum Error {
     },
 }
 
-/// The result of a run.
 #[derive(Debug)]
 pub struct Response<'m, T = String> {
     /// The messages produced during the run: assistant and tool messages.
@@ -75,9 +74,8 @@ pub enum Event<'a> {
     Retry,
     /// A complete reply of the assistant, with its logprobs if asked for.
     Reply(&'a Choice),
-    /// A tool starts running, after the middlewares let the call through. Not
-    /// reported for calls that a middleware refuses or answers itself, but it is
-    /// for those a middleware makes, such as from a script. These have no
+    /// A tool starts running, after the middlewares let the call through. Calls
+    /// made by a middleware, such as from a script, have no
     /// [`ToolResult`](Event::ToolResult) of their own.
     ToolStart(&'a ToolCall),
     /// The message with the result of a tool call, reported as soon as the tool
@@ -344,7 +342,6 @@ struct Changed {
     tools: Option<Vec<Tool>>,
 }
 
-/// One model call of a run.
 struct ModelCall<'a, 'e> {
     model: &'a ChatModel,
     /// The request as made by the agent.

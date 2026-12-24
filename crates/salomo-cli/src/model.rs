@@ -1,5 +1,3 @@
-//! Choosing a model on the command line.
-
 use std::fmt;
 use std::str::FromStr;
 

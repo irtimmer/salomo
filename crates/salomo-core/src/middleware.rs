@@ -9,21 +9,17 @@ use crate::agent::Result;
 use crate::run::RunContext;
 use crate::tools::{BoxError, ToolResult};
 
-/// A model call about to be made.
 #[derive(Debug, Clone, Copy)]
 pub struct ModelRequest<'a> {
-    /// The full conversation sent to the model.
     pub messages: &'a [Message],
     pub tools: &'a [Tool],
     pub response_format: Option<&'a ResponseFormat>,
     /// How to generate the reply: the settings of the agent's model, unless
     /// changed by a middleware. What is not set still comes from the model.
     pub settings: &'a ModelSettings,
-    /// Ask the model for the logprobs of the generated tokens.
     pub logprobs: bool,
 }
 
-/// A tool call about to be made.
 #[derive(Debug, Clone, Copy)]
 pub struct ToolCallRequest<'a> {
     pub call: &'a ToolCall,
@@ -106,13 +102,11 @@ pub trait Middleware<C: Sync = ()>: Send + Sync {
     }
 }
 
-/// The actual model call, after all middlewares.
 #[async_trait]
 pub(crate) trait ModelEndpoint: Sync {
     async fn call_model(&self, request: ModelRequest<'_>) -> Result<ChatCompletion>;
 }
 
-/// The actual tool call, after all middlewares.
 #[async_trait]
 pub(crate) trait ToolEndpoint<C: Sync>: Sync {
     async fn call_tool(&self, request: ToolCallRequest<'_>, ctx: &C) -> ToolResult;

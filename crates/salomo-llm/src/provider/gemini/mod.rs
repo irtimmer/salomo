@@ -33,7 +33,6 @@ use crate::{Result, sse};
 /// documents this value to skip validation.
 const DUMMY_THOUGHT_SIGNATURE: &str = "skip_thought_signature_validator";
 
-/// Provider for the Google Gemini API.
 #[derive(Debug, Clone)]
 pub struct GeminiProvider {
     http: HttpClient,
@@ -56,7 +55,6 @@ impl GeminiProvider {
         })
     }
 
-    /// Creates a provider configured from the environment.
     pub fn from_env() -> Result<Self> {
         Self::builder().build()
     }
@@ -75,8 +73,6 @@ impl GeminiProvider {
         let path = format!("models/{}:{method}", request.model);
         self.http.post(&path, &self.convert_request(request)).await
     }
-
-    // Request conversion
 
     fn convert_request(&self, request: &ChatCompletionRequest<'_>) -> GenerateContentRequest {
         let options = &request.options;
@@ -164,7 +160,6 @@ impl LlmProvider for GeminiProvider {
     async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {
         let response = self.post(request, "streamGenerateContent?alt=sse").await?;
 
-        // Server-sent events: each "data:" line is a partial GenerateContentResponse
         let mut converter = self.converter(&request.model);
         let chunks = sse::data(response.bytes_stream()).map(move |data| {
             let response = response::parse(data?.as_bytes())?;
@@ -195,7 +190,6 @@ impl Converter {
             .prompt_feedback
             .is_some_and(|f| f.block_reason.is_some());
         if choices.is_empty() && blocked {
-            // Prompt rejected, no candidates are generated
             choices.push(ChunkChoice {
                 index: 0,
                 delta: Delta {
@@ -280,7 +274,6 @@ fn convert_messages(messages: &[Message]) -> Vec<Content> {
 
     for message in messages {
         let (role, parts) = match message {
-            // Sent as systemInstruction
             Message::System { .. } => continue,
             Message::User { content } => (wire::Role::User, content_parts(content)),
             Message::Assistant(message) => {

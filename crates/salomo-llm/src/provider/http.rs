@@ -9,10 +9,8 @@ use serde::Serialize;
 use super::response;
 use crate::{DEFAULT_TIMEOUT, Error, Result};
 
-/// How to reach the API of a kind of provider.
 pub(super) struct Api {
     pub base_url: &'static str,
-    /// The environment variable replacing the base URL.
     pub base_url_env: &'static str,
     /// The environment variables with the API key, in order of preference.
     pub api_key_env: &'static [&'static str],
@@ -92,7 +90,6 @@ impl<P> ProviderBuilder<P> {
     }
 }
 
-/// An environment variable, if it is not empty.
 fn env_var(name: &str) -> Option<String> {
     env::var(name).ok().filter(|value| !value.is_empty())
 }
@@ -104,7 +101,6 @@ pub(super) struct HttpClient {
 }
 
 impl HttpClient {
-    /// Posts `body` as JSON to `path` below the base URL.
     pub async fn post(
         &self,
         path: &str,

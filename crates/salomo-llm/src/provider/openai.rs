@@ -32,13 +32,11 @@ impl OpenAIProvider {
         ProviderBuilder::new(api, |http| Self { http })
     }
 
-    /// Creates a provider configured from the environment.
     pub fn from_env() -> Result<Self> {
         Self::builder().build()
     }
 }
 
-/// A request for a streamed completion.
 #[derive(Serialize)]
 struct StreamRequest<'a> {
     #[serde(flatten)]

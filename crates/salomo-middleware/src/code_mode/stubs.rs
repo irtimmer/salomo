@@ -34,7 +34,6 @@ const RESERVED: &[&str] = &[
     "Warning",
 ];
 
-/// A tool as an async Python function.
 pub struct Function {
     pub name: String,
     pub tool: Tool,
@@ -88,7 +87,6 @@ impl Stubs {
         self.declarations.trim_end()
     }
 
-    /// The complete stub file.
     pub fn file(&self) -> String {
         format!("{HEADER}{}", self.declarations)
     }
@@ -353,7 +351,6 @@ impl TypeBuilder<'_> {
     }
 }
 
-/// The names in use.
 #[derive(Default)]
 struct Names(HashSet<String>);
 
@@ -412,7 +409,6 @@ fn required(schema: Option<&Map<String, Value>>) -> HashSet<&str> {
         .collect()
 }
 
-/// A plain value as Python code.
 fn literal(value: &Value) -> Option<String> {
     match value {
         Value::Null => Some("None".to_owned()),

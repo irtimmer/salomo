@@ -1,5 +1,3 @@
-//! Chatting with an agent in the terminal.
-
 use console::style;
 use rustyline::DefaultEditor;
 use rustyline::error::ReadlineError;
@@ -82,7 +80,6 @@ pub async fn ask<C: Sync, O: Output>(
     Ok(response.output)
 }
 
-/// Prints an error in the style of the chat.
 pub fn print_error(error: &dyn std::error::Error) {
     eprintln!("{} {error}", style("Error:").bold().red());
 }

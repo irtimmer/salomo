@@ -66,7 +66,6 @@ impl AutoMode {
         self
     }
 
-    /// Replaces the question asked to the decision model.
     pub fn instructions(mut self, instructions: impl Into<String>) -> Self {
         self.instructions = instructions.into();
         self
@@ -90,7 +89,6 @@ impl AutoMode {
         self
     }
 
-    /// The probability that a call is risky.
     async fn risk(&self, request: ToolCallRequest<'_>) -> Result<f64> {
         let question = Question::Noul {
             instructions: Some(self.instructions.as_str().into()),

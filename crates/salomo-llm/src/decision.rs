@@ -13,13 +13,11 @@ use serde_with::{DisplayFromStr, serde_as, skip_serializing_none};
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Question {
-    /// Pick one of the options.
     Choice {
         instructions: Option<Value>,
         /// The options with their (optional) description.
         criteria: IndexMap<String, Option<String>>,
     },
-    /// Rate on a scale.
     Score {
         instructions: Option<Value>,
         /// The level descriptions, lowest level first (at least 1, usually 2 to 10).
@@ -59,7 +57,6 @@ pub struct DecisionRequest {
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Answer {
     Choice {
-        /// The option with the highest probability.
         choice: String,
         /// Per option, sum to 1.
         probabilities: IndexMap<String, f64>,
@@ -69,7 +66,6 @@ pub enum Answer {
     Score {
         /// Expected level index weighted by probability, can be between two levels.
         score: f64,
-        /// Level index to description.
         #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
         legend: BTreeMap<u32, String>,
         /// Per level index, sum to 1.
@@ -94,7 +90,6 @@ pub struct DecisionUsage {
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub struct DecisionResponse {
     pub model: Option<String>,
-    /// The answers by the name of their question.
     pub answers: IndexMap<String, Answer>,
     pub usage: Option<DecisionUsage>,
 }

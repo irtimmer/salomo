@@ -1,5 +1,3 @@
-//! Tools from closures.
-
 use std::future::Future;
 use std::marker::PhantomData;
 
