@@ -39,7 +39,7 @@ If calling a tool is the best next step, make that tool call yourself; the propo
 ///
 /// ```ignore
 /// let mixture = MixtureModel::new(aggregator).proposer(a).proposer(b);
-/// let agent = Agent::new(mixture.into(), toolsets).await?;
+/// let agent = Agent::builder(mixture.into()).build().await?;
 /// ```
 pub struct MixtureModel<P: LlmProvider> {
     aggregator: ChatModel<P>,

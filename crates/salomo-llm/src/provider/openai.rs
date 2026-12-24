@@ -1,77 +1,42 @@
-use std::env;
 use std::future::ready;
-use std::time::Duration;
 
 use futures::StreamExt;
-use reqwest::header::{AUTHORIZATION, HeaderMap, HeaderValue};
-use serde::Serialize;
+use reqwest::header::{AUTHORIZATION, HeaderName};
 
+use super::http::{Api, HttpClient, ProviderBuilder};
 use super::{ChunkStream, LlmProvider, response};
 use crate::messages::{ChatCompletion, ChatCompletionRequest};
-use crate::{DEFAULT_TIMEOUT, Error, Result, sse};
+use crate::{Error, Result, sse};
 
-const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
+/// The API key header of OpenAI and compatible servers.
+pub(super) const BEARER: (HeaderName, &str) = (AUTHORIZATION, "Bearer ");
 
 /// Provider for the OpenAI chat completions API, or any compatible server.
 #[derive(Debug, Clone)]
 pub struct OpenAIProvider {
-    client: reqwest::Client,
-    base_url: String,
+    http: HttpClient,
 }
 
 impl OpenAIProvider {
-    /// Creates a provider.
-    ///
-    /// `base_url` falls back to `OPENAI_BASE_URL`, then to the OpenAI API.
-    /// `api_key` falls back to `OPENAI_API_KEY` only when `None`; pass
-    /// `Some("")` to send no `Authorization` header. A `timeout` of `None`
-    /// disables the request timeout.
-    pub fn new(
-        base_url: Option<&str>,
-        api_key: Option<&str>,
-        timeout: Option<Duration>,
-    ) -> Result<Self> {
-        let base_url = non_empty(base_url.map(str::to_owned))
-            .or_else(|| non_empty(env::var("OPENAI_BASE_URL").ok()))
-            .unwrap_or_else(|| DEFAULT_BASE_URL.to_owned());
-        let api_key = match api_key {
-            Some(key) => Some(key.to_owned()),
-            None => env::var("OPENAI_API_KEY").ok(),
+    /// Builds a provider. The environment variables are `OPENAI_BASE_URL` and
+    /// `OPENAI_API_KEY`.
+    pub fn builder() -> ProviderBuilder<Self> {
+        let api = Api {
+            base_url: "https://api.openai.com/v1",
+            base_url_env: "OPENAI_BASE_URL",
+            api_key_env: &["OPENAI_API_KEY"],
+            api_key_header: BEARER,
         };
-
-        let mut headers = HeaderMap::new();
-        if let Some(key) = non_empty(api_key) {
-            let mut value = HeaderValue::from_str(&format!("Bearer {key}"))
-                .map_err(|_| Error::InvalidApiKey)?;
-            value.set_sensitive(true);
-            headers.insert(AUTHORIZATION, value);
-        }
-
-        let mut builder = reqwest::Client::builder().default_headers(headers);
-        if let Some(timeout) = timeout {
-            builder = builder.timeout(timeout);
-        }
-
-        Ok(Self {
-            client: builder.build()?,
-            base_url: base_url.trim_end_matches('/').to_owned(),
-        })
+        ProviderBuilder::new(api, Self::new)
     }
 
-    /// Creates a provider configured from the environment with the default timeout.
+    pub(super) fn new(http: HttpClient) -> Self {
+        Self { http }
+    }
+
+    /// Creates a provider configured from the environment.
     pub fn from_env() -> Result<Self> {
-        Self::new(None, None, Some(DEFAULT_TIMEOUT))
-    }
-
-    /// Posts `body` as JSON to `path` below the base URL.
-    pub(super) async fn post(
-        &self,
-        path: &str,
-        body: &(impl Serialize + Sync),
-    ) -> Result<reqwest::Response> {
-        let url = format!("{}/{path}", self.base_url);
-        let response = self.client.post(url).json(body).send().await?;
-        response::check(response).await
+        Self::builder().build()
     }
 }
 
@@ -81,7 +46,7 @@ impl LlmProvider for OpenAIProvider {
             return Err(Error::UnexpectedStream);
         }
 
-        let response = self.post("chat/completions", request).await?;
+        let response = self.http.post("chat/completions", request).await?;
         response::parse(&response.bytes().await?)
     }
 
@@ -90,7 +55,7 @@ impl LlmProvider for OpenAIProvider {
             return Err(Error::StreamNotSet);
         }
 
-        let response = self.post("chat/completions", request).await?;
+        let response = self.http.post("chat/completions", request).await?;
 
         // Server-sent events: only "data:" lines carry chunks, ended by "data: [DONE]"
         let chunks = sse::data(response.bytes_stream())
@@ -98,8 +63,4 @@ impl LlmProvider for OpenAIProvider {
             .map(|data| response::parse(data?.as_bytes()));
         Ok(chunks.boxed())
     }
-}
-
-pub(crate) fn non_empty(value: Option<String>) -> Option<String> {
-    value.filter(|v| !v.is_empty())
 }

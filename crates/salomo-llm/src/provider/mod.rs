@@ -2,6 +2,7 @@
 
 mod dyn_provider;
 mod gemini;
+mod http;
 mod llamacpp;
 mod openai;
 mod response;
@@ -11,6 +12,7 @@ use std::future::Future;
 pub use dyn_provider::{BoxProvider, DynProvider, ProviderKind, UnknownProvider};
 use futures::stream::BoxStream;
 pub use gemini::GeminiProvider;
+pub use http::ProviderBuilder;
 pub use llamacpp::LlamaCppProvider;
 pub use openai::OpenAIProvider;
 

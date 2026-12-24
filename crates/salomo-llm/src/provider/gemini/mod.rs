@@ -4,12 +4,11 @@
 mod wire;
 
 use std::collections::HashMap;
-use std::env;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
-use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::HeaderName;
 use serde_json::{Map, Value, json};
 
 use self::wire::{
@@ -17,7 +16,7 @@ use self::wire::{
     FunctionResponse, GenerateContentRequest, GenerateContentResponse, GenerationConfig, Part,
     ThinkingConfig, ThinkingLevel, ToolConfig, UsageMetadata,
 };
-use super::openai::non_empty;
+use super::http::{Api, HttpClient, ProviderBuilder};
 use super::{ChunkStream, LlmProvider, response};
 use crate::messages::{
     ChatCompletion, ChatCompletionChunk, ChatCompletionChunkObject, ChatCompletionRequest,
@@ -26,9 +25,7 @@ use crate::messages::{
     ToolCallDelta, ToolChoice, Usage,
 };
 use crate::settings::ReasoningEffort;
-use crate::{DEFAULT_TIMEOUT, Error, Result, sse};
-
-const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
+use crate::{Error, Result, sse};
 
 /// Gemini 3 rejects a function call in the history without its thought
 /// signature. For calls without one (e.g. history from another model) Google
@@ -38,53 +35,29 @@ const DUMMY_THOUGHT_SIGNATURE: &str = "skip_thought_signature_validator";
 /// Provider for the Google Gemini API.
 #[derive(Debug, Clone)]
 pub struct GeminiProvider {
-    client: reqwest::Client,
-    base_url: String,
+    http: HttpClient,
     include_thoughts: bool,
 }
 
 impl GeminiProvider {
-    /// Creates a provider.
-    ///
-    /// `base_url` falls back to `GEMINI_BASE_URL`, then to the Gemini API.
-    /// `api_key` falls back to `GEMINI_API_KEY`, then `GOOGLE_API_KEY`, only
-    /// when `None`. A `timeout` of `None` disables the request timeout.
-    pub fn new(
-        base_url: Option<&str>,
-        api_key: Option<&str>,
-        timeout: Option<Duration>,
-    ) -> Result<Self> {
-        let base_url = non_empty(base_url.map(str::to_owned))
-            .or_else(|| non_empty(env::var("GEMINI_BASE_URL").ok()))
-            .unwrap_or_else(|| DEFAULT_BASE_URL.to_owned());
-        let api_key = match api_key {
-            Some(key) => Some(key.to_owned()),
-            None => non_empty(env::var("GEMINI_API_KEY").ok())
-                .or_else(|| env::var("GOOGLE_API_KEY").ok()),
+    /// Builds a provider. The environment variables are `GEMINI_BASE_URL` and
+    /// `GEMINI_API_KEY`, or else `GOOGLE_API_KEY`.
+    pub fn builder() -> ProviderBuilder<Self> {
+        let api = Api {
+            base_url: "https://generativelanguage.googleapis.com/v1beta",
+            base_url_env: "GEMINI_BASE_URL",
+            api_key_env: &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
+            api_key_header: (HeaderName::from_static("x-goog-api-key"), ""),
         };
-
-        let mut headers = HeaderMap::new();
-        if let Some(key) = non_empty(api_key) {
-            let mut value = HeaderValue::from_str(&key).map_err(|_| Error::InvalidApiKey)?;
-            value.set_sensitive(true);
-            headers.insert(HeaderName::from_static("x-goog-api-key"), value);
-        }
-
-        let mut builder = reqwest::Client::builder().default_headers(headers);
-        if let Some(timeout) = timeout {
-            builder = builder.timeout(timeout);
-        }
-
-        Ok(Self {
-            client: builder.build()?,
-            base_url: base_url.trim_end_matches('/').to_owned(),
+        ProviderBuilder::new(api, |http| Self {
+            http,
             include_thoughts: true,
         })
     }
 
-    /// Creates a provider configured from the environment with the default timeout.
+    /// Creates a provider configured from the environment.
     pub fn from_env() -> Result<Self> {
-        Self::new(None, None, Some(DEFAULT_TIMEOUT))
+        Self::builder().build()
     }
 
     /// Whether to ask for thought summaries, returned as reasoning; on by default.
@@ -93,8 +66,13 @@ impl GeminiProvider {
         self
     }
 
-    fn url(&self, model: &str, method: &str) -> String {
-        format!("{}/models/{model}:{method}", self.base_url)
+    async fn post(
+        &self,
+        request: &ChatCompletionRequest<'_>,
+        method: &str,
+    ) -> Result<reqwest::Response> {
+        let path = format!("models/{}:{method}", request.model);
+        self.http.post(&path, &self.convert_request(request)).await
     }
 
     // Request conversion
@@ -178,13 +156,7 @@ impl LlmProvider for GeminiProvider {
             return Err(Error::UnexpectedStream);
         }
 
-        let response = self
-            .client
-            .post(self.url(&request.model, "generateContent"))
-            .json(&self.convert_request(request))
-            .send()
-            .await?;
-        let response = response::check(response).await?;
+        let response = self.post(request, "generateContent").await?;
         let response = response::parse(&response.bytes().await?)?;
         let chunk = self.converter(&request.model).convert(response);
         Ok(ChatCompletion::from_chunk(&chunk))
@@ -195,13 +167,7 @@ impl LlmProvider for GeminiProvider {
             return Err(Error::StreamNotSet);
         }
 
-        let response = self
-            .client
-            .post(self.url(&request.model, "streamGenerateContent?alt=sse"))
-            .json(&self.convert_request(request))
-            .send()
-            .await?;
-        let response = response::check(response).await?;
+        let response = self.post(request, "streamGenerateContent?alt=sse").await?;
 
         // Server-sent events: each "data:" line is a partial GenerateContentResponse
         let mut converter = self.converter(&request.model);
