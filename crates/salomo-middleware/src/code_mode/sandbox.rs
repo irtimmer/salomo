@@ -7,7 +7,7 @@ use monty_pool::{Checkout, OnPrint, PoolError, ResumeValue, TurnEvent, on_print_
 use monty_types::{CallArgs, ExcType, MontyException, MontyObject, NameLookupResult};
 use salomo_core::Error;
 
-use super::stubs::Function;
+use super::stubs::{Function, Stubs};
 use super::value::to_json;
 
 /// The size of the arguments of one tool call.
@@ -37,7 +37,7 @@ pub type Call<'a> =
 pub async fn run<'a>(
     session: &mut Checkout,
     code: String,
-    functions: &'a [Function],
+    stubs: &'a Stubs,
     max_output: usize,
     call: &mut Call<'a>,
 ) -> (String, Result<MontyObject, Stop>) {
@@ -47,7 +47,7 @@ pub async fn run<'a>(
             output += text;
         }
     });
-    let result = drive(session, code, functions, call, &mut on_print).await;
+    let result = drive(session, code, stubs, call, &mut on_print).await;
     drop(on_print);
     (output, result)
 }
@@ -55,11 +55,11 @@ pub async fn run<'a>(
 async fn drive<'a>(
     session: &mut Checkout,
     code: String,
-    functions: &'a [Function],
+    stubs: &'a Stubs,
     call: &mut Call<'a>,
     on_print: OnPrint<'_>,
 ) -> Result<MontyObject, Stop> {
-    let find = |name: &str| functions.iter().find(|f| f.name == name);
+    let find = |name: &str| stubs.functions.iter().find(|f| f.name == name);
     let mut running: FuturesUnordered<BoxFuture<'a, (u32, Result<ResumeValue, Error>)>> =
         FuturesUnordered::new();
 
@@ -83,6 +83,15 @@ async fn drive<'a>(
                     }
                     Some((_, Err(message))) => {
                         ResumeValue::Error(MontyException::new(ExcType::TypeError, Some(message)))
+                    }
+                    // A `TypedDict` is only declared, calling it makes a dict
+                    None if object_id.is_none()
+                        && args.args().len() == 0
+                        && stubs.is_type(&function_name) =>
+                    {
+                        let fields = args.kwargs();
+                        let fields = fields.map(|(key, value)| (key.to_owned(), value.to_owned()));
+                        ResumeValue::Return(MontyObject::dict(fields))
                     }
                     None => ResumeValue::NotFound,
                 };

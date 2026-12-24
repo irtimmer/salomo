@@ -3,10 +3,11 @@
 use std::collections::{HashMap, HashSet};
 use std::fmt::{self, Write};
 
-use salomo_llm::{FunctionDefinition, Tool};
+use monty_types::MontyObject;
+use salomo_llm::Tool;
 use serde_json::{Map, Value};
 
-use super::value::from_json;
+use super::value::{from_json, parse};
 
 const HEADER: &str = "from typing import Any, Literal, NotRequired, TypedDict\n\n\n";
 
@@ -43,6 +44,18 @@ pub struct Function {
     pub params: Vec<Param>,
 }
 
+impl Function {
+    /// Gives the script what the tool returned: a tool that always returns text
+    /// may return text that looks like JSON.
+    pub fn result(&self, text: &str) -> MontyObject {
+        let schema = self.tool.output_schema.as_ref();
+        match schema.and_then(|s| s.get("type")?.as_str()) {
+            Some("string") => MontyObject::string(text),
+            _ => parse(text),
+        }
+    }
+}
+
 pub struct Param {
     pub name: String,
     /// The name in the JSON arguments of the tool.
@@ -53,6 +66,8 @@ pub struct Param {
 /// The functions for `tools` and the Python code declaring them.
 pub struct Stubs {
     pub functions: Vec<Function>,
+    /// Of the functions and the types.
+    names: Names,
     declarations: String,
 }
 
@@ -70,7 +85,7 @@ impl Stubs {
                 schema: tool.function.parameters.as_ref(),
                 built: HashMap::new(),
             };
-            let (signature, params) = declare(&name, &tool.function, &mut types);
+            let (signature, params) = declare(&name, tool, &mut types);
             signatures.push(signature);
             functions.push(Function {
                 name,
@@ -81,8 +96,14 @@ impl Stubs {
         classes.append(&mut signatures);
         Self {
             functions,
+            names,
             declarations: classes.join("\n\n"),
         }
+    }
+
+    /// Whether this is a declared type, or else a function.
+    pub fn is_type(&self, name: &str) -> bool {
+        self.names.0.contains(name) && !self.functions.iter().any(|f| f.name == name)
     }
 
     /// The declarations without the imports they need.
@@ -95,11 +116,8 @@ impl Stubs {
     }
 }
 
-fn declare(
-    name: &str,
-    function: &FunctionDefinition,
-    types: &mut TypeBuilder,
-) -> (String, Vec<Param>) {
+fn declare<'a>(name: &str, tool: &'a Tool, types: &mut TypeBuilder<'a>) -> (String, Vec<Param>) {
+    let function = &tool.function;
     let schema = function.parameters.as_ref();
     let mut properties: Vec<_> = entries(schema.and_then(|s| s.get("properties"))).collect();
     let required = required(schema);
@@ -141,6 +159,13 @@ fn declare(
         params.push(param);
     }
 
+    let mut returns = Type::ANY;
+    if let Some(schema) = &tool.output_schema {
+        types.schema = Some(schema);
+        types.built.clear();
+        returns = types.build(&schema.clone().into(), &(camel(name) + "Result"), 0);
+    }
+
     let mut parts = Vec::new();
     if !description.is_empty() {
         parts.push(description.to_owned());
@@ -150,7 +175,7 @@ fn declare(
     }
     let docstring = docstring(&parts.join("\n\n"));
     let signature = signature.join(", ");
-    let code = format!("async def {name}({signature}) -> Any:\n{docstring}    ...\n");
+    let code = format!("async def {name}({signature}) -> {returns}:\n{docstring}    ...\n");
     (code, params)
 }
 

@@ -273,7 +273,7 @@ impl CodeMode {
                     messages: request.messages,
                 };
                 Ok(match next.run(request, ctx).await? {
-                    ToolResult::Success(text) => ResumeValue::Return(value::parse(&text)),
+                    ToolResult::Success(text) => ResumeValue::Return(function.result(&text)),
                     ToolResult::Failed(error) => {
                         ResumeValue::Error(MontyException::runtime_error(error))
                     }
@@ -287,7 +287,8 @@ impl CodeMode {
         });
 
         let limit = MIN_PRINT_LIMIT.max(self.max_output.saturating_mul(4));
-        let (output, result) = sandbox::run(checkout, code, functions, limit, &mut *call).await;
+        let (output, result) =
+            sandbox::run(checkout, code, &code_tool.stubs, limit, &mut *call).await;
 
         let result = match result {
             Ok(value) if value.type_name() == "NoneType" => Ok(None),
@@ -471,8 +472,8 @@ How the code runs:
 top level. Every tool function is async, so always `await` it.
 - The value of the last expression is returned, like in a notebook cell; `print()` output \
 is returned as well. {state}
-- Tool results are parsed from JSON when possible (dict, list, ...), otherwise they are \
-returned as a string. A failing tool call raises an exception that you can catch.
+- Tool results have the declared type. Those of type `Any` are parsed from JSON when \
+possible (dict, list, ...), otherwise they are returned as a string. A failing tool call raises an exception that you can catch.
 - The code is type checked against the signatures below before it runs; if the check \
 fails, nothing runs and you get the errors.
 - The sandbox is a restricted Python interpreter: there is no file system, network, \
