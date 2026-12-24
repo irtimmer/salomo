@@ -14,7 +14,7 @@ pub(super) const BEARER: (HeaderName, &str) = (AUTHORIZATION, "Bearer ");
 /// Provider for the OpenAI chat completions API, or any compatible server.
 #[derive(Debug, Clone)]
 pub struct OpenAIProvider {
-    http: HttpClient,
+    pub(super) http: HttpClient,
 }
 
 impl OpenAIProvider {
@@ -27,11 +27,7 @@ impl OpenAIProvider {
             api_key_env: &["OPENAI_API_KEY"],
             api_key_header: BEARER,
         };
-        ProviderBuilder::new(api, Self::new)
-    }
-
-    pub(super) fn new(http: HttpClient) -> Self {
-        Self { http }
+        ProviderBuilder::new(api, |http| Self { http })
     }
 
     /// Creates a provider configured from the environment.

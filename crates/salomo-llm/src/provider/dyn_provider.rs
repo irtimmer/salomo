@@ -3,38 +3,28 @@
 use std::fmt;
 use std::str::FromStr;
 
-use futures::future::BoxFuture;
+use async_trait::async_trait;
 
 use super::{ChunkStream, GeminiProvider, LlamaCppProvider, LlmProvider, OpenAIProvider};
 use crate::Result;
 use crate::messages::{ChatCompletion, ChatCompletionRequest};
 
 /// [`LlmProvider`] usable as `dyn`, implemented for every provider.
+#[async_trait]
 pub trait DynProvider: Send + Sync {
-    fn completion<'a>(
-        &'a self,
-        request: &'a ChatCompletionRequest<'a>,
-    ) -> BoxFuture<'a, Result<ChatCompletion>>;
+    async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion>;
 
-    fn stream<'a>(
-        &'a self,
-        request: &'a ChatCompletionRequest<'a>,
-    ) -> BoxFuture<'a, Result<ChunkStream>>;
+    async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream>;
 }
 
+#[async_trait]
 impl<P: LlmProvider> DynProvider for P {
-    fn completion<'a>(
-        &'a self,
-        request: &'a ChatCompletionRequest<'a>,
-    ) -> BoxFuture<'a, Result<ChatCompletion>> {
-        Box::pin(LlmProvider::completion(self, request))
+    async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
+        LlmProvider::completion(self, request).await
     }
 
-    fn stream<'a>(
-        &'a self,
-        request: &'a ChatCompletionRequest<'a>,
-    ) -> BoxFuture<'a, Result<ChunkStream>> {
-        Box::pin(LlmProvider::stream(self, request))
+    async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {
+        LlmProvider::stream(self, request).await
     }
 }
 

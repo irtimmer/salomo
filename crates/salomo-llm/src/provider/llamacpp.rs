@@ -1,7 +1,7 @@
 use futures::{StreamExt, stream};
 use serde_json::{Value, json};
 
-use super::http::{Api, HttpClient, ProviderBuilder};
+use super::http::{Api, ProviderBuilder};
 use super::openai::BEARER;
 use super::{ChunkStream, DecisionProvider, LlmProvider, OpenAIProvider, response};
 use crate::Result;
@@ -16,8 +16,6 @@ use crate::messages::{ChatCompletion, ChatCompletionRequest, CompletionTokensDet
 #[derive(Debug, Clone)]
 pub struct LlamaCppProvider {
     inner: OpenAIProvider,
-    /// For what is not part of the OpenAI API.
-    http: HttpClient,
 }
 
 impl LlamaCppProvider {
@@ -31,8 +29,7 @@ impl LlamaCppProvider {
             api_key_header: BEARER,
         };
         ProviderBuilder::new(api, |http| Self {
-            inner: OpenAIProvider::new(http.clone()),
-            http,
+            inner: OpenAIProvider { http },
         })
     }
 
@@ -48,7 +45,7 @@ impl LlamaCppProvider {
         }
         let body = json!({ "model": model, "content": reasoning });
         // On failure the usage stays as it is: the completion itself is fine
-        if let Ok(response) = self.http.post("../tokenize", &body).await
+        if let Ok(response) = self.inner.http.post("../tokenize", &body).await
             && let Ok(response) = response.json::<Value>().await
             && let Some(tokens) = response["tokens"].as_array()
         {
@@ -95,7 +92,7 @@ impl LlmProvider for LlamaCppProvider {
 
 impl DecisionProvider for LlamaCppProvider {
     async fn decide(&self, request: &DecisionRequest) -> Result<DecisionResponse> {
-        let response = self.http.post("systemone", request).await?;
+        let response = self.inner.http.post("systemone", request).await?;
         response::parse(&response.bytes().await?)
     }
 }

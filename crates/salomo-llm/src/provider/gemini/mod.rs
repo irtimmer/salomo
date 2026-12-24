@@ -4,12 +4,12 @@
 mod wire;
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use reqwest::header::HeaderName;
 use serde_json::{Map, Value, json};
+use uuid::Uuid;
 
 use self::wire::{
     Candidate, Content, FunctionCallingConfig, FunctionCallingMode, FunctionDeclaration,
@@ -81,11 +81,10 @@ impl GeminiProvider {
         let system: Vec<Part> = request
             .messages
             .iter()
-            .filter_map(|message| match message {
-                Message::System { content } => Some(content_parts(content)),
-                _ => None,
+            .flat_map(|message| match message {
+                Message::System { content } => content_parts(content),
+                _ => Vec::new(),
             })
-            .flatten()
             .collect();
 
         let function_declarations: Vec<_> = request
@@ -140,7 +139,7 @@ impl GeminiProvider {
 
     fn converter(&self, model: &str) -> Converter {
         Converter {
-            id: unique_id("chatcmpl-"),
+            id: format!("chatcmpl-{}", Uuid::new_v4()),
             created: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
                 .map_or(0, |d| d.as_secs() as i64),
@@ -230,7 +229,9 @@ impl Converter {
 
         for part in candidate.content.into_iter().flat_map(|c| c.parts) {
             if let Some(call) = part.function_call {
-                let id = call.id.unwrap_or_else(|| unique_id("call_"));
+                let id = call
+                    .id
+                    .unwrap_or_else(|| format!("call_{}", Uuid::new_v4()));
                 let count = self.tool_call_count.entry(index).or_default();
                 tool_calls.push(ToolCallDelta {
                     index: *count,
@@ -444,14 +445,4 @@ fn tool_response(content: &str) -> Map<String, Value> {
         Value::Object(object) => object,
         value => Map::from_iter([("result".to_owned(), value)]),
     }
-}
-
-/// An id unique within this process, for completions and tool calls without one.
-fn unique_id(prefix: &str) -> String {
-    static COUNTER: AtomicU64 = AtomicU64::new(0);
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_nanos());
-    let count = COUNTER.fetch_add(1, Ordering::Relaxed);
-    format!("{prefix}{nanos:x}{count:x}")
 }
