@@ -120,7 +120,11 @@ fn declare(
         signature.push(match default.and_then(literal) {
             _ if param.required => format!("{}: {kind}", param.name),
             Some(default) => format!("{}: {kind} = {default}", param.name),
-            None => format!("{}: {} = None", param.name, kind.or(Type::None)),
+            None => format!(
+                "{}: {} = None",
+                param.name,
+                Type::union([kind, Type::new("None")])
+            ),
         });
 
         let mut doc = one_line(schema.get("description"));
@@ -149,25 +153,15 @@ fn declare(
     (code, params)
 }
 
-/// A Python type hint.
-#[derive(Debug, Clone, PartialEq)]
-enum Type {
-    Any,
-    None,
-    /// A builtin or a generated class.
-    Name(String),
-    /// The values as Python code.
-    Literal(Vec<String>),
-    List(Box<Type>),
-    /// A dictionary with string keys.
-    Dict(Box<Type>),
-    /// Different types, none of them `Any` or a union itself.
-    Union(Vec<Type>),
-}
+/// The alternatives of a Python type hint; without any it is `Any`.
+#[derive(Clone)]
+struct Type(Vec<String>);
 
 impl Type {
-    fn name(name: &str) -> Self {
-        Self::Name(name.to_owned())
+    const ANY: Self = Self(Vec::new());
+
+    fn new(hint: impl Into<String>) -> Self {
+        Self(vec![hint.into()])
     }
 
     fn literal<'v>(values: impl IntoIterator<Item = &'v Value>) -> Self {
@@ -176,53 +170,34 @@ impl Type {
             .map(|value| literal(value).filter(|_| !value.is_f64()))
             .collect();
         match values {
-            Some(values) if !values.is_empty() => Self::Literal(values),
-            _ => Self::Any,
+            Some(values) if !values.is_empty() => {
+                Self::new(format!("Literal[{}]", values.join(", ")))
+            }
+            _ => Self::ANY,
         }
     }
 
     fn union(types: impl IntoIterator<Item = Self>) -> Self {
-        let mut members = Vec::new();
-        for kind in types {
-            let kinds = match kind {
-                Self::Any => return Self::Any,
-                Self::Union(kinds) => kinds,
-                kind => vec![kind],
-            };
-            for kind in kinds {
-                if !members.contains(&kind) {
-                    members.push(kind);
+        let mut hints = Vec::new();
+        for Self(alternatives) in types {
+            if alternatives.is_empty() {
+                return Self::ANY;
+            }
+            for hint in alternatives {
+                if !hints.contains(&hint) {
+                    hints.push(hint);
                 }
             }
         }
-        match members.len() {
-            0 => Self::Any,
-            1 => members.remove(0),
-            _ => Self::Union(members),
-        }
-    }
-
-    fn or(self, other: Self) -> Self {
-        Self::union([self, other])
+        Self(hints)
     }
 }
 
 impl fmt::Display for Type {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        match self {
-            Self::Any => f.write_str("Any"),
-            Self::None => f.write_str("None"),
-            Self::Name(name) => f.write_str(name),
-            Self::Literal(values) => write!(f, "Literal[{}]", values.join(", ")),
-            Self::List(item) => write!(f, "list[{item}]"),
-            Self::Dict(value) => write!(f, "dict[str, {value}]"),
-            Self::Union(kinds) => {
-                for (i, kind) in kinds.iter().enumerate() {
-                    f.write_str(if i > 0 { " | " } else { "" })?;
-                    kind.fmt(f)?;
-                }
-                Ok(())
-            }
+        match self.0.as_slice() {
+            [] => f.write_str("Any"),
+            hints => f.write_str(&hints.join(" | ")),
         }
     }
 }
@@ -264,7 +239,7 @@ impl TypeBuilder<'_> {
     /// `hint` names the class if one is needed.
     fn build(&mut self, schema: &Value, hint: &str, depth: usize) -> Type {
         if depth > MAX_DEPTH {
-            return Type::Any;
+            return Type::ANY;
         }
         let depth = depth + 1;
 
@@ -300,35 +275,37 @@ impl TypeBuilder<'_> {
 
     fn typed(&mut self, schema: &Value, kind: Option<&str>, hint: &str, depth: usize) -> Type {
         match kind {
-            Some("string") => Type::name("str"),
-            Some("integer") => Type::name("int"),
-            Some("number") => Type::name("float"),
-            Some("boolean") => Type::name("bool"),
-            Some("null") => Type::None,
+            Some("string") => Type::new("str"),
+            Some("integer") => Type::new("int"),
+            Some("number") => Type::new("float"),
+            Some("boolean") => Type::new("bool"),
+            Some("null") => Type::new("None"),
             Some("array") => {
                 let items = schema.get("items").unwrap_or(&Value::Null);
-                Type::List(Box::new(self.build(items, &format!("{hint}Item"), depth)))
+                let item = self.build(items, &format!("{hint}Item"), depth);
+                Type::new(format!("list[{item}]"))
             }
             Some("object") | None if schema.get("properties").is_some() => {
                 self.typed_dict(schema, hint, depth)
             }
             Some("object") => {
                 let values = schema.get("additionalProperties").unwrap_or(&Value::Null);
-                Type::Dict(Box::new(self.build(values, &format!("{hint}Value"), depth)))
+                let value = self.build(values, &format!("{hint}Value"), depth);
+                Type::new(format!("dict[str, {value}]"))
             }
-            _ => Type::Any,
+            _ => Type::ANY,
         }
     }
 
     fn reference(&mut self, reference: &str, depth: usize) -> Type {
         let Some((name, schema)) = self.definitions.find(reference) else {
-            return Type::Any;
+            return Type::ANY;
         };
         if let Some(kind) = self.definitions.built.get(name) {
             return kind.clone();
         }
         // A recursive reference is not expanded again
-        self.definitions.built.insert(name, Type::Any);
+        self.definitions.built.insert(name, Type::ANY);
         let kind = self.build(schema, &camel(name), depth);
         self.definitions.built.insert(name, kind.clone());
         kind
@@ -372,7 +349,7 @@ impl TypeBuilder<'_> {
             );
         }
         self.classes.push(code);
-        Type::Name(class)
+        Type::new(class)
     }
 }
 
