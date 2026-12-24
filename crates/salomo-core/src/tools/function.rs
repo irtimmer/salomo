@@ -19,7 +19,7 @@ where
     F: Fn(A, &C) -> Fut + Send + Sync,
     Fut: Future<Output = Result<O, BoxError>> + Send,
     A: DeserializeOwned + JsonSchema + Send,
-    O: Serialize,
+    O: Serialize + JsonSchema,
 {
     type Args = A;
     type Output = O;

@@ -75,15 +75,20 @@ impl<C: Sync> ToolSet<C> for McpToolSet {
 
 fn describe(tool: rmcp::model::Tool) -> llm::Tool {
     let description = tool.description.map(Into::into);
-    llm::Tool::new(tool.name, description, (*tool.input_schema).clone())
+    let output_schema = tool.output_schema.map(|schema| (*schema).clone());
+    llm::Tool {
+        output_schema,
+        ..llm::Tool::new(tool.name, description, (*tool.input_schema).clone())
+    }
 }
 
-/// The text of a result, or else its structured content as JSON.
+/// The structured content of a result as JSON, which is what the output schema
+/// describes, or else its text.
 fn text(result: &CallToolResult) -> String {
+    if let Some(content) = &result.structured_content {
+        return content.to_string();
+    }
     let blocks = result.content.iter().filter_map(|block| block.as_text());
     let texts: Vec<_> = blocks.map(|block| block.text.as_str()).collect();
-    match &result.structured_content {
-        Some(content) if texts.is_empty() => content.to_string(),
-        _ => texts.join("\n"),
-    }
+    texts.join("\n")
 }

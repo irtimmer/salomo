@@ -1,16 +1,20 @@
 //! JSON Schemas of Rust types, for tool parameters and response formats.
 
 use schemars::JsonSchema;
-use schemars::generate::SchemaSettings;
+use schemars::generate::{Contract, SchemaSettings};
 use serde_json::{Map, Value};
 
 /// The JSON Schema of `T`, without its `$schema` key.
 ///
 /// With `inline`, nested types are written in place instead of referring to
-/// definitions under `$defs`.
-pub(crate) fn schema_for<T: JsonSchema>(inline: bool) -> Map<String, Value> {
+/// definitions under `$defs`. The `contract` tells whether it describes what is
+/// read or written.
+pub(crate) fn schema_for<T: JsonSchema>(inline: bool, contract: Contract) -> Map<String, Value> {
     let schema = SchemaSettings::draft2020_12()
-        .with(|s| s.inline_subschemas = inline)
+        .with(|s| {
+            s.inline_subschemas = inline;
+            s.contract = contract;
+        })
         .into_generator()
         .into_root_schema_for::<T>();
     let mut schema = match schema.to_value() {

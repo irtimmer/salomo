@@ -3,6 +3,7 @@
 use derive_more::{Deref, DerefMut};
 use salomo_llm::{self as llm, ResponseFormat};
 use schemars::JsonSchema;
+use schemars::generate::Contract;
 use serde::de::DeserializeOwned;
 
 use crate::schema;
@@ -39,7 +40,7 @@ impl<T> Json<T> {
 
 impl<T: DeserializeOwned + JsonSchema + Send> Output for Json<T> {
     fn response_format() -> Option<ResponseFormat> {
-        let schema = schema::schema_for::<T>(false);
+        let schema = schema::schema_for::<T>(false, Contract::Deserialize);
         Some(ResponseFormat::JsonSchema {
             json_schema: llm::JsonSchema {
                 name: T::schema_name().into_owned(),

@@ -51,6 +51,9 @@ pub struct Tool {
     #[serde(default)]
     pub r#type: FunctionType,
     pub function: FunctionDefinition,
+    /// The JSON Schema of its result, if known. Not sent to the model.
+    #[serde(skip)]
+    pub output_schema: Option<Map<String, Value>>,
 }
 
 impl Tool {
@@ -68,6 +71,7 @@ impl Tool {
                 parameters: Some(parameters),
                 strict: None,
             },
+            output_schema: None,
         }
     }
 }

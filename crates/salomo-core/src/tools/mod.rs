@@ -8,6 +8,7 @@ use std::future::Future;
 use async_trait::async_trait;
 use salomo_llm as llm;
 use schemars::JsonSchema;
+use schemars::generate::Contract;
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Map, Value, json};
@@ -61,7 +62,7 @@ impl<E: Display> From<Result<String, E>> for ToolResult {
 /// the doc comments of its fields describe the parameters.
 pub trait Tool<C = ()>: Send + Sync {
     type Args: DeserializeOwned + JsonSchema + Send;
-    type Output: Serialize;
+    type Output: Serialize + JsonSchema;
 
     fn name(&self) -> &str;
 
@@ -103,12 +104,16 @@ impl<C: Sync, T: Tool<C>> DynTool<C> for T {
 }
 
 fn describe<C, T: Tool<C>>(tool: &T) -> llm::Tool {
-    let mut schema = schema::schema_for::<T::Args>(true);
+    let mut schema = schema::schema_for::<T::Args>(true, Contract::Deserialize);
     let description = schema::description(&schema);
     schema.retain(|key, _| matches!(key.as_str(), "properties" | "required"));
     schema.insert("type".into(), "object".into());
     schema.entry("properties").or_insert_with(|| json!({}));
-    llm::Tool::new(tool.name(), description, schema)
+    let output_schema = schema::schema_for::<T::Output>(false, Contract::Serialize);
+    llm::Tool {
+        output_schema: Some(output_schema),
+        ..llm::Tool::new(tool.name(), description, schema)
+    }
 }
 
 pub struct Tools<C = ()>(Vec<(llm::Tool, Box<dyn DynTool<C>>)>);
