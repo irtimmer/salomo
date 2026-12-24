@@ -2,10 +2,11 @@ use std::future::ready;
 
 use async_trait::async_trait;
 use futures::StreamExt;
+use reqwest::Client;
 use reqwest::header::{AUTHORIZATION, HeaderName};
 use serde::Serialize;
 
-use super::builder::{Api, HttpClient, ProviderBuilder};
+use super::builder::{Api, ProviderBuilder};
 use super::{ChunkStream, LlmProvider, response};
 use crate::messages::{ChatCompletion, ChatCompletionRequest};
 use crate::{Result, sse};
@@ -16,7 +17,8 @@ pub(super) const BEARER: (HeaderName, &str) = (AUTHORIZATION, "Bearer ");
 /// Provider for the OpenAI chat completions API, or any compatible server.
 #[derive(Debug, Clone)]
 pub struct OpenAIProvider {
-    pub(super) http: HttpClient,
+    pub(super) client: Client,
+    pub(super) base_url: String,
 }
 
 impl OpenAIProvider {
@@ -29,7 +31,7 @@ impl OpenAIProvider {
             api_key_env: &["OPENAI_API_KEY"],
             api_key_header: BEARER,
         };
-        ProviderBuilder::new(api, |http| Self { http })
+        ProviderBuilder::new(api, |client, base_url| Self { client, base_url })
     }
 
     pub fn from_env() -> Result<Self> {
@@ -54,8 +56,8 @@ struct StreamOptions {
 #[async_trait]
 impl LlmProvider for OpenAIProvider {
     async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
-        let response = self.http.post("chat/completions", request).await?;
-        response::parse(&response.bytes().await?)
+        let url = format!("{}/chat/completions", self.base_url);
+        response::read(self.client.post(url).json(request).send().await?).await
     }
 
     async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {
@@ -66,7 +68,9 @@ impl LlmProvider for OpenAIProvider {
                 include_usage: true,
             },
         };
-        let response = self.http.post("chat/completions", &request).await?;
+        let url = format!("{}/chat/completions", self.base_url);
+        let response = self.client.post(url).json(&request).send().await?;
+        let response = response::check(response).await?;
 
         // Server-sent events: only "data:" lines carry chunks, ended by "data: [DONE]"
         let chunks = sse::data(response.bytes_stream())

@@ -8,6 +8,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
 use futures::StreamExt;
+use reqwest::Client;
 use reqwest::header::HeaderName;
 use serde_json::{Map, Value, json};
 use uuid::Uuid;
@@ -17,7 +18,7 @@ use self::wire::{
     FunctionResponse, GenerateContentRequest, GenerateContentResponse, GenerationConfig, Part,
     ThinkingConfig, ThinkingLevel, ToolConfig, UsageMetadata,
 };
-use super::builder::{Api, HttpClient, ProviderBuilder};
+use super::builder::{Api, ProviderBuilder};
 use super::{ChunkStream, LlmProvider, response};
 use crate::messages::{
     ChatCompletion, ChatCompletionChunk, ChatCompletionRequest, ChunkChoice,
@@ -35,7 +36,8 @@ const DUMMY_THOUGHT_SIGNATURE: &str = "skip_thought_signature_validator";
 
 #[derive(Debug, Clone)]
 pub struct GeminiProvider {
-    http: HttpClient,
+    client: Client,
+    base_url: String,
     include_thoughts: bool,
 }
 
@@ -49,8 +51,9 @@ impl GeminiProvider {
             api_key_env: &["GEMINI_API_KEY", "GOOGLE_API_KEY"],
             api_key_header: (HeaderName::from_static("x-goog-api-key"), ""),
         };
-        ProviderBuilder::new(api, |http| Self {
-            http,
+        ProviderBuilder::new(api, |client, base_url| Self {
+            client,
+            base_url,
             include_thoughts: true,
         })
     }
@@ -70,8 +73,9 @@ impl GeminiProvider {
         request: &ChatCompletionRequest<'_>,
         method: &str,
     ) -> Result<reqwest::Response> {
-        let path = format!("models/{}:{method}", request.model);
-        self.http.post(&path, &self.convert_request(request)).await
+        let url = format!("{}/models/{}:{method}", self.base_url, request.model);
+        let body = self.convert_request(request);
+        Ok(self.client.post(url).json(&body).send().await?)
     }
 
     fn convert_request(&self, request: &ChatCompletionRequest<'_>) -> GenerateContentRequest {
@@ -151,7 +155,7 @@ impl GeminiProvider {
 impl LlmProvider for GeminiProvider {
     async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
         let response = self.post(request, "generateContent").await?;
-        let response = response::parse(&response.bytes().await?)?;
+        let response = response::read(response).await?;
         let mut completion = ChatCompletion::default();
         completion.append_chunk(&self.converter(&request.model).convert(response));
         Ok(completion)
@@ -159,6 +163,7 @@ impl LlmProvider for GeminiProvider {
 
     async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {
         let response = self.post(request, "streamGenerateContent?alt=sse").await?;
+        let response = response::check(response).await?;
 
         let mut converter = self.converter(&request.model);
         let chunks = sse::data(response.bytes_stream()).map(move |data| {

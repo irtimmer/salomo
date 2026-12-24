@@ -29,8 +29,8 @@ impl LlamaCppProvider {
             api_key_env: &["LLAMA_API_KEY"],
             api_key_header: BEARER,
         };
-        ProviderBuilder::new(api, |http| Self {
-            inner: OpenAIProvider { http },
+        ProviderBuilder::new(api, |client, base_url| Self {
+            inner: OpenAIProvider { client, base_url },
         })
     }
 
@@ -44,9 +44,10 @@ impl LlamaCppProvider {
             return;
         }
         let body = json!({ "model": model, "content": reasoning });
+        let url = format!("{}/../tokenize", self.inner.base_url);
         // On failure the usage stays as it is: the completion itself is fine
-        if let Ok(response) = self.inner.http.post("../tokenize", &body).await
-            && let Ok(response) = response.json::<Value>().await
+        if let Ok(response) = self.inner.client.post(url).json(&body).send().await
+            && let Ok(response) = response::read::<Value>(response).await
             && let Some(tokens) = response["tokens"].as_array()
         {
             usage.completion_tokens_details = Some(CompletionTokensDetails {
@@ -94,7 +95,7 @@ impl LlmProvider for LlamaCppProvider {
 #[async_trait]
 impl DecisionProvider for LlamaCppProvider {
     async fn decide(&self, request: &DecisionRequest) -> Result<DecisionResponse> {
-        let response = self.inner.http.post("systemone", request).await?;
-        response::parse(&response.bytes().await?)
+        let url = format!("{}/systemone", self.inner.base_url);
+        response::read(self.inner.client.post(url).json(request).send().await?).await
     }
 }

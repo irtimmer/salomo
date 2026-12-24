@@ -35,6 +35,11 @@ pub(super) async fn check(response: Response) -> Result<Response> {
     Err(Error::Api(format!("{status}: {message}")))
 }
 
+/// Reads a whole reply.
+pub(super) async fn read<T: DeserializeOwned>(response: Response) -> Result<T> {
+    parse(&check(response).await?.bytes().await?)
+}
+
 /// Parses a reply, or an event of a streamed one. Servers also report errors
 /// this way, as the status is already sent once a stream has started.
 pub(super) fn parse<T: DeserializeOwned>(body: &[u8]) -> Result<T> {

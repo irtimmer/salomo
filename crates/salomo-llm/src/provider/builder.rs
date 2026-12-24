@@ -3,10 +3,9 @@
 use std::env;
 use std::time::Duration;
 
+use reqwest::Client;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
-use serde::Serialize;
 
-use super::response;
 use crate::{DEFAULT_TIMEOUT, Error, Result};
 
 pub(super) struct Api {
@@ -22,14 +21,14 @@ pub(super) struct Api {
 /// the provider, or else its defaults.
 pub struct ProviderBuilder<P> {
     api: Api,
-    create: fn(HttpClient) -> P,
+    create: fn(Client, String) -> P,
     base_url: Option<String>,
     api_key: Option<String>,
     timeout: Option<Duration>,
 }
 
 impl<P> ProviderBuilder<P> {
-    pub(super) fn new(api: Api, create: fn(HttpClient) -> P) -> Self {
+    pub(super) fn new(api: Api, create: fn(Client, String) -> P) -> Self {
         Self {
             api,
             create,
@@ -79,35 +78,15 @@ impl<P> ProviderBuilder<P> {
             headers.insert(name, value);
         }
 
-        let mut client = reqwest::Client::builder().default_headers(headers);
+        let mut client = Client::builder().default_headers(headers);
         if let Some(timeout) = self.timeout {
             client = client.timeout(timeout);
         }
-        Ok((self.create)(HttpClient {
-            client: client.build()?,
-            base_url: base_url.trim_end_matches('/').to_owned(),
-        }))
+        let base_url = base_url.trim_end_matches('/').to_owned();
+        Ok((self.create)(client.build()?, base_url))
     }
 }
 
 fn env_var(name: &str) -> Option<String> {
     env::var(name).ok().filter(|value| !value.is_empty())
-}
-
-#[derive(Debug, Clone)]
-pub(super) struct HttpClient {
-    client: reqwest::Client,
-    base_url: String,
-}
-
-impl HttpClient {
-    pub async fn post(
-        &self,
-        path: &str,
-        body: &(impl Serialize + Sync),
-    ) -> Result<reqwest::Response> {
-        let url = format!("{}/{path}", self.base_url);
-        let response = self.client.post(url).json(body).send().await?;
-        response::check(response).await
-    }
 }
