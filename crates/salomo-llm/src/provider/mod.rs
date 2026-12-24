@@ -9,7 +9,7 @@ use async_trait::async_trait;
 use futures::stream::BoxStream;
 pub use gemini::GeminiProvider;
 pub use http::ProviderBuilder;
-pub use kind::{ProviderKind, UnknownProvider};
+pub use kind::ProviderKind;
 pub use llamacpp::LlamaCppProvider;
 pub use openai::OpenAIProvider;
 

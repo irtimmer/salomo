@@ -17,7 +17,7 @@ pub use mixture::MixtureModel;
 pub use model::{ChatModel, DecisionModel};
 pub use provider::{
     ChunkStream, DecisionProvider, GeminiProvider, LlamaCppProvider, LlmProvider, OpenAIProvider,
-    ProviderBuilder, ProviderKind, UnknownProvider,
+    ProviderBuilder, ProviderKind,
 };
 pub use settings::{ModelSettings, ModelSettingsBuilder, ReasoningEffort};
 

@@ -60,14 +60,9 @@ impl fmt::Display for ModelSpec {
 #[derive(Debug, Clone, thiserror::Error)]
 #[error(
     "model must be in the form <provider>/<model> with provider one of: {}",
-    provider_names()
+    ProviderKind::NAMES.join(", ")
 )]
 pub struct InvalidModelSpec;
-
-fn provider_names() -> String {
-    let names: Vec<_> = ProviderKind::ALL.iter().map(|kind| kind.name()).collect();
-    names.join(", ")
-}
 
 impl FromStr for ModelSpec {
     type Err = InvalidModelSpec;
