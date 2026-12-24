@@ -22,14 +22,9 @@ pub struct Renderer {
 impl Default for Renderer {
     fn default() -> Self {
         let mut reasoning_skin = MadSkin::default();
-        reasoning_skin
-            .paragraph
-            .compound_style
-            .add_attr(Attribute::Dim);
-        reasoning_skin
-            .paragraph
-            .compound_style
-            .add_attr(Attribute::Italic);
+        let style = &mut reasoning_skin.paragraph.compound_style;
+        style.add_attr(Attribute::Dim);
+        style.add_attr(Attribute::Italic);
         Self {
             skin: MadSkin::default(),
             reasoning_skin,
@@ -93,12 +88,12 @@ impl Renderer {
     }
 
     fn render_text(&self, author: StyledObject<&str>, text: &str) -> String {
-        let width = termimad::terminal_size().0 as usize;
+        let width = terminal_width();
         format!("{author}\n{}", FmtText::from(&self.skin, text, Some(width)))
     }
 
     fn render_reply(&self, message: &AssistantMessage, tokens: &[TokenLogprob]) -> String {
-        let width = termimad::terminal_size().0 as usize;
+        let width = terminal_width();
         let mut out = String::new();
         if let Some(reasoning) = message
             .reasoning_content
@@ -130,10 +125,10 @@ impl Renderer {
             style(&call.function.arguments).dim()
         )
     }
+}
 
-    pub fn print_message(&self, message: &Message) {
-        print!("{}", self.render_message(message));
-    }
+fn terminal_width() -> usize {
+    termimad::terminal_size().0.into()
 }
 
 /// Renders the tools with their parameters and the first line of their
@@ -143,7 +138,7 @@ pub fn render_tools(tools: &[Tool]) -> String {
         return format!("{}\n", style("No tools defined").dim());
     }
 
-    let width = termimad::terminal_size().0 as usize;
+    let width = terminal_width();
     let mut out = String::new();
     for tool in tools {
         let function = &tool.function;
