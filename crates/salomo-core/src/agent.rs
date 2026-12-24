@@ -412,13 +412,8 @@ impl ModelCall<'_, '_> {
         let mut completion: Option<ChatCompletion> = None;
         while let Some(chunk) = chunks.next().await {
             let chunk = chunk?;
-            let completion = match &mut completion {
-                Some(completion) => {
-                    completion.append_chunk(&chunk);
-                    completion
-                }
-                None => completion.insert(ChatCompletion::from_chunk(&chunk)),
-            };
+            let completion = completion.get_or_insert_default();
+            completion.append_chunk(&chunk);
 
             // The agent only uses the first choice
             let delta = chunk.choices.iter().find(|c| c.index == 0);

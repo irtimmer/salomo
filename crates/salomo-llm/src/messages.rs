@@ -346,7 +346,7 @@ pub struct Choice {
     pub logprobs: Option<ChoiceLogprobs>,
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
 pub struct ChatCompletion {
     pub id: String,
     pub created: i64,

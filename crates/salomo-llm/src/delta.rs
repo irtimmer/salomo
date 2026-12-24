@@ -6,21 +6,11 @@ use crate::messages::{
 };
 
 impl ChatCompletion {
-    /// Starts a completion from the first chunk of a stream.
-    pub fn from_chunk(chunk: &ChatCompletionChunk) -> Self {
-        let mut completion = Self {
-            id: chunk.id.clone(),
-            created: chunk.created,
-            model: chunk.model.clone(),
-            choices: Vec::new(),
-            usage: None,
-        };
-        completion.append_chunk(chunk);
-        completion
-    }
-
-    /// Merges a following chunk of the stream.
+    /// Merges the next chunk of a stream, starting from an empty completion.
     pub fn append_chunk(&mut self, chunk: &ChatCompletionChunk) {
+        self.id.clone_from(&chunk.id);
+        self.created = chunk.created;
+        self.model.clone_from(&chunk.model);
         for chunk_choice in &chunk.choices {
             self.choice_mut(chunk_choice.index)
                 .append_chunk_choice(chunk_choice);

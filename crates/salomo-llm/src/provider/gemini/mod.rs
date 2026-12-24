@@ -156,8 +156,9 @@ impl LlmProvider for GeminiProvider {
     async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
         let response = self.post(request, "generateContent").await?;
         let response = response::parse(&response.bytes().await?)?;
-        let chunk = self.converter(&request.model).convert(response);
-        Ok(ChatCompletion::from_chunk(&chunk))
+        let mut completion = ChatCompletion::default();
+        completion.append_chunk(&self.converter(&request.model).convert(response));
+        Ok(completion)
     }
 
     async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {

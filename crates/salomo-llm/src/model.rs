@@ -46,8 +46,7 @@ impl ChatModel {
         self.provider.completion(&request).await
     }
 
-    /// Streams the completion; merge the chunks with [`ChatCompletion::from_chunk`]
-    /// and [`ChatCompletion::append_chunk`].
+    /// Streams the completion; merge the chunks with [`ChatCompletion::append_chunk`].
     pub async fn stream(
         &self,
         messages: &[Message],
