@@ -67,7 +67,8 @@ impl Stubs {
             let mut types = TypeBuilder {
                 names: &mut names,
                 classes: &mut classes,
-                definitions: Definitions::new(tool.function.parameters.as_ref()),
+                schema: tool.function.parameters.as_ref(),
+                built: HashMap::new(),
             };
             let (signature, params) = declare(&name, &tool.function, &mut types);
             signatures.push(signature);
@@ -202,37 +203,13 @@ impl fmt::Display for Type {
     }
 }
 
-/// The definitions a schema can refer to, with their types once built.
-struct Definitions<'a> {
-    schema: Option<&'a Map<String, Value>>,
-    built: HashMap<&'a str, Type>,
-}
-
-impl<'a> Definitions<'a> {
-    fn new(schema: Option<&'a Map<String, Value>>) -> Self {
-        Self {
-            schema,
-            built: HashMap::new(),
-        }
-    }
-
-    /// Finds `#/$defs/Name` or `#/definitions/Name`.
-    fn find(&self, reference: &str) -> Option<(&'a str, &'a Value)> {
-        let (key, name) = reference.strip_prefix("#/")?.split_once('/')?;
-        if !matches!(key, "$defs" | "definitions") {
-            return None;
-        }
-        let definitions = self.schema?.get(key)?.as_object()?;
-        let (name, schema) = definitions.get_key_value(name)?;
-        Some((name, schema))
-    }
-}
-
 /// Converts JSON Schemas to type hints, declaring a `TypedDict` for objects.
 struct TypeBuilder<'a> {
     names: &'a mut Names,
     classes: &'a mut Vec<String>,
-    definitions: Definitions<'a>,
+    schema: Option<&'a Map<String, Value>>,
+    /// The types of the definitions in the schema built so far.
+    built: HashMap<String, Type>,
 }
 
 impl TypeBuilder<'_> {
@@ -297,17 +274,22 @@ impl TypeBuilder<'_> {
         }
     }
 
+    /// The type of `#/$defs/Name` or `#/definitions/Name`.
     fn reference(&mut self, reference: &str, depth: usize) -> Type {
-        let Some((name, schema)) = self.definitions.find(reference) else {
+        let path = reference.strip_prefix("#/").and_then(|r| r.split_once('/'));
+        let Some((key @ ("$defs" | "definitions"), name)) = path else {
             return Type::ANY;
         };
-        if let Some(kind) = self.definitions.built.get(name) {
+        let Some(schema) = self.schema.and_then(|s| s.get(key)?.get(name)) else {
+            return Type::ANY;
+        };
+        if let Some(kind) = self.built.get(name) {
             return kind.clone();
         }
         // A recursive reference is not expanded again
-        self.definitions.built.insert(name, Type::ANY);
+        self.built.insert(name.to_owned(), Type::ANY);
         let kind = self.build(schema, &camel(name), depth);
-        self.definitions.built.insert(name, kind.clone());
+        self.built.insert(name.to_owned(), kind.clone());
         kind
     }
 
