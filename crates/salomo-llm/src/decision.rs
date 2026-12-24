@@ -4,9 +4,9 @@
 use std::collections::BTreeMap;
 
 use indexmap::IndexMap;
-use serde::{Deserialize, Deserializer, Serialize, de};
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use serde_with::skip_serializing_none;
+use serde_with::{DisplayFromStr, serde_as, skip_serializing_none};
 
 /// A question; `instructions` is a string, object or array.
 #[skip_serializing_none]
@@ -54,6 +54,7 @@ pub struct DecisionRequest {
     pub files: Vec<String>,
 }
 
+#[serde_as]
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 #[serde(tag = "type", rename_all = "lowercase")]
 pub enum Answer {
@@ -69,10 +70,10 @@ pub enum Answer {
         /// Expected level index weighted by probability, can be between two levels.
         score: f64,
         /// Level index to description.
-        #[serde(deserialize_with = "level_map")]
+        #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
         legend: BTreeMap<u32, String>,
         /// Per level index, sum to 1.
-        #[serde(deserialize_with = "level_map")]
+        #[serde_as(as = "BTreeMap<DisplayFromStr, _>")]
         probabilities: BTreeMap<u32, f64>,
         /// 0 (all levels equally likely) to 1.
         confidence: f64,
@@ -96,17 +97,4 @@ pub struct DecisionResponse {
     /// The answers by the name of their question.
     pub answers: IndexMap<String, Answer>,
     pub usage: Option<DecisionUsage>,
-}
-
-/// Parses the level indices from the JSON keys: serde does not convert string
-/// keys to integers inside a tagged enum.
-fn level_map<'de, D, T>(deserializer: D) -> Result<BTreeMap<u32, T>, D::Error>
-where
-    D: Deserializer<'de>,
-    T: Deserialize<'de>,
-{
-    BTreeMap::<String, T>::deserialize(deserializer)?
-        .into_iter()
-        .map(|(level, value)| Ok((level.parse().map_err(de::Error::custom)?, value)))
-        .collect()
 }
