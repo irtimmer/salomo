@@ -310,7 +310,9 @@ impl<P: LlmProvider, C: Sync, O: Output> ToolEndpoint<C> for Agent<P, C, O> {
     async fn call_tool(&self, request: ToolCallRequest<'_>, ctx: &C) -> String {
         let function = &request.call.function;
         let name = &function.name;
-        let Some(&toolset) = self.routes.get(name) else {
+        // A tool the model was not offered is as unknown as one that does not exist
+        let route = request.tool.and_then(|_| self.routes.get(name));
+        let Some(&toolset) = route else {
             return format!("Error: unknown tool {name:?}");
         };
 

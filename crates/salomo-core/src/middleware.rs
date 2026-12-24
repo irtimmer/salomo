@@ -22,7 +22,7 @@ pub struct ModelRequest<'a> {
 pub struct ToolCallRequest<'a> {
     pub call: &'a ToolCall,
     /// The definition the call was made against; `None` if the model was not
-    /// offered the tool.
+    /// offered the tool, in which case the agent refuses to run it.
     pub tool: Option<&'a Tool>,
     /// The conversation leading up to the call, ending with the reply that
     /// made it.
