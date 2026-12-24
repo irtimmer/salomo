@@ -125,6 +125,16 @@ pub struct FunctionCall {
     pub arguments: String,
 }
 
+impl FunctionCall {
+    /// Parses the arguments; none at all are an empty object.
+    pub fn parse_arguments(&self) -> serde_json::Result<Value> {
+        match self.arguments.as_str() {
+            "" => Ok(Value::Object(Map::new())),
+            arguments => serde_json::from_str(arguments),
+        }
+    }
+}
+
 #[skip_serializing_none]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct ToolCall {

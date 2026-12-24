@@ -23,7 +23,7 @@ use salomo_core::{
     ToolResult,
 };
 use salomo_llm::{ChatCompletion, FunctionCall, FunctionType, Tool, ToolCall};
-use serde_json::{Map, Value, json};
+use serde_json::{Map, json};
 
 pub use monty_pool::{Pool, PoolConfig};
 pub use monty_types::ResourceLimits;
@@ -364,7 +364,7 @@ impl<C: Sync> Middleware<C> for CodeMode {
             return next.run(request, ctx).await;
         };
 
-        let arguments: Value = match serde_json::from_str(&function.arguments) {
+        let arguments = match function.parse_arguments() {
             Ok(arguments) => arguments,
             Err(e) => {
                 return Ok(ToolResult::Failed(format!(

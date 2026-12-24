@@ -306,11 +306,7 @@ impl<C: Sync, O: Output> ToolEndpoint<C> for AgentTools<'_, '_, C, O> {
             return ToolResult::Failed(format!("unknown tool {name:?}"));
         };
 
-        let arguments = match function.arguments.as_str() {
-            "" => "{}",
-            arguments => arguments,
-        };
-        let args = match serde_json::from_str(arguments) {
+        let args = match function.parse_arguments() {
             Ok(Value::Object(args)) => args,
             Ok(_) => return ToolResult::Failed("arguments must be a JSON object".to_owned()),
             Err(e) => return ToolResult::Failed(format!("arguments are not valid JSON: {e}")),

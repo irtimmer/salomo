@@ -138,10 +138,8 @@ impl<C: Sync> Middleware<C> for AutoMode {
 fn state(request: ToolCallRequest<'_>, max_messages: usize) -> Value {
     let function = &request.call.function;
     // Arguments that do not parse are judged as the raw text
-    let args = match function.arguments.as_str() {
-        "" => json!({}),
-        arguments => serde_json::from_str(arguments).unwrap_or_else(|_| arguments.into()),
-    };
+    let args = function.parse_arguments();
+    let args = args.unwrap_or_else(|_| function.arguments.as_str().into());
 
     // The reasoning is long, and written by the agent it cannot authorize anything.
     // The extra content only means something to the provider
