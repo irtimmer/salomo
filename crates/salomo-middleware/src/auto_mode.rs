@@ -143,13 +143,20 @@ fn state(request: ToolCallRequest<'_>, max_messages: usize) -> Value {
         arguments => serde_json::from_str(arguments).unwrap_or_else(|_| arguments.into()),
     };
 
-    // The reasoning is long, and written by the agent it cannot authorize anything
+    // The reasoning is long, and written by the agent it cannot authorize anything.
+    // The extra content only means something to the provider
     let skipped = request.messages.len().saturating_sub(max_messages);
     let messages: Vec<_> = request.messages[skipped..]
         .iter()
-        .map(|message| Message {
-            reasoning_content: None,
-            ..message.clone()
+        .cloned()
+        .map(|mut message| {
+            if let Message::Assistant(reply) = &mut message {
+                reply.reasoning_content = None;
+                for call in reply.tool_calls.iter_mut().flatten() {
+                    call.extra_content = None;
+                }
+            }
+            message
         })
         .collect();
 

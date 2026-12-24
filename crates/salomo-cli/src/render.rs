@@ -2,10 +2,10 @@
 
 use std::time::{Duration, Instant};
 
-use console::{measure_text_width, style, truncate_str};
+use console::{StyledObject, measure_text_width, style, truncate_str};
 use indicatif::{ProgressBar, ProgressStyle};
 use salomo_core::Event;
-use salomo_llm::{Choice, Delta, Message, Role, TokenLogprob, Tool, ToolCall, Usage};
+use salomo_llm::{AssistantMessage, Choice, Delta, Message, TokenLogprob, Tool, ToolCall, Usage};
 use termimad::crossterm::style::Attribute;
 use termimad::{FmtText, MadSkin};
 
@@ -69,7 +69,19 @@ impl Renderer {
     /// Renders a message for the terminal, ending in a newline; empty if
     /// nothing of it is shown.
     pub fn render_message(&self, message: &Message) -> String {
-        self.render(message, &[])
+        match message {
+            Message::System { content } => {
+                self.render_text(style("System").bold(), &content.text())
+            }
+            Message::User { content } => {
+                self.render_text(style("You").bold().green(), &content.text())
+            }
+            Message::Assistant(reply) => self.render_reply(reply, &[]),
+            Message::Tool { content, .. } if self.show_tools => {
+                format!("{}\n", style(format!("  ↳ {}", content.text())).dim())
+            }
+            Message::Tool { .. } => String::new(),
+        }
     }
 
     /// Renders a reply like [`Renderer::render_message`], but if it has
@@ -77,18 +89,15 @@ impl Renderer {
     pub fn render_choice(&self, choice: &Choice) -> String {
         let logprobs = choice.logprobs.as_ref();
         let tokens = logprobs.and_then(|l| l.content.as_deref());
-        self.render(&choice.message, tokens.unwrap_or_default())
+        self.render_reply(&choice.message, tokens.unwrap_or_default())
     }
 
-    fn render(&self, message: &Message, tokens: &[TokenLogprob]) -> String {
-        if message.role == Role::Tool {
-            if !self.show_tools {
-                return String::new();
-            }
-            let content = message.content.as_deref().unwrap_or_default();
-            return format!("{}\n", style(format!("  ↳ {content}")).dim());
-        }
+    fn render_text(&self, author: StyledObject<&str>, text: &str) -> String {
+        let width = termimad::terminal_size().0 as usize;
+        format!("{author}\n{}", FmtText::from(&self.skin, text, Some(width)))
+    }
 
+    fn render_reply(&self, message: &AssistantMessage, tokens: &[TokenLogprob]) -> String {
         let width = termimad::terminal_size().0 as usize;
         let mut out = String::new();
         if let Some(reasoning) = message
@@ -385,9 +394,10 @@ impl<'r> StreamPrinter<'r> {
                 self.print(&self.renderer.render_choice(choice));
             }
             Event::ToolResult(message) => {
-                let id = message.tool_call_id.as_deref();
-                let call = self.running.iter().position(|c| Some(&*c.id) == id);
-                call.map(|i| self.running.remove(i));
+                if let Message::Tool { tool_call_id, .. } = message {
+                    let call = self.running.iter().position(|c| c.id == *tool_call_id);
+                    call.map(|i| self.running.remove(i));
+                }
                 self.print(&self.renderer.render_message(message));
             }
         }

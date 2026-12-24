@@ -1,8 +1,9 @@
 //! OpenAI-compatible chat completion messages.
 
+use std::borrow::Cow;
 use std::ops::AddAssign;
 
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Serialize, Serializer};
 use serde_json::{Map, Value};
 
 use crate::settings::ModelSettings;
@@ -114,52 +115,121 @@ pub struct ToolCall {
     #[serde(default)]
     pub r#type: FunctionType,
     pub function: FunctionCall,
+    /// Opaque data of the provider, to be sent back with the call. Not part of
+    /// the OpenAI specification.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_content: Option<Value>,
 }
 
+/// A piece of the content of a message.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Message {
-    pub role: Role,
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum ContentPart {
+    Text { text: String },
+}
+
+/// The content of a message: just text, or a list of parts.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum MessageContent {
+    Text(String),
+    Parts(Vec<ContentPart>),
+}
+
+impl MessageContent {
+    /// The text, without any other kinds of content.
+    pub fn text(&self) -> Cow<'_, str> {
+        match self {
+            Self::Text(text) => text.into(),
+            Self::Parts(parts) => parts
+                .iter()
+                .map(|part| match part {
+                    ContentPart::Text { text } => text.as_str(),
+                })
+                .collect(),
+        }
+    }
+}
+
+impl From<&str> for MessageContent {
+    fn from(text: &str) -> Self {
+        Self::Text(text.to_owned())
+    }
+}
+
+impl From<String> for MessageContent {
+    fn from(text: String) -> Self {
+        Self::Text(text)
+    }
+}
+
+impl From<Vec<ContentPart>> for MessageContent {
+    fn from(parts: Vec<ContentPart>) -> Self {
+        Self::Parts(parts)
+    }
+}
+
+/// A message of a conversation, by the role of its author.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "role", rename_all = "lowercase")]
+pub enum Message {
+    System {
+        content: MessageContent,
+    },
+    User {
+        content: MessageContent,
+    },
+    Assistant(AssistantMessage),
+    /// The result of a tool call.
+    Tool {
+        tool_call_id: String,
+        content: MessageContent,
+    },
+}
+
+/// A reply of a model.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AssistantMessage {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub content: Option<String>,
     /// Not part of the OpenAI specification.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reasoning_content: Option<String>,
-    /// Assistant messages only.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tool_calls: Option<Vec<ToolCall>>,
-    /// Tool messages only.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub tool_call_id: Option<String>,
 }
 
 impl Message {
-    pub fn new(role: Role, content: impl Into<String>) -> Self {
-        Self {
-            role,
-            content: Some(content.into()),
-            reasoning_content: None,
-            tool_calls: None,
-            tool_call_id: None,
+    pub fn system(content: impl Into<MessageContent>) -> Self {
+        Self::System {
+            content: content.into(),
         }
     }
 
-    pub fn system(content: impl Into<String>) -> Self {
-        Self::new(Role::System, content)
-    }
-
-    pub fn user(content: impl Into<String>) -> Self {
-        Self::new(Role::User, content)
+    pub fn user(content: impl Into<MessageContent>) -> Self {
+        Self::User {
+            content: content.into(),
+        }
     }
 
     pub fn assistant(content: impl Into<String>) -> Self {
-        Self::new(Role::Assistant, content)
+        Self::Assistant(AssistantMessage {
+            content: Some(content.into()),
+            ..Default::default()
+        })
     }
 
-    pub fn tool(tool_call_id: impl Into<String>, content: impl Into<String>) -> Self {
-        Self {
-            tool_call_id: Some(tool_call_id.into()),
-            ..Self::new(Role::Tool, content)
+    pub fn tool(tool_call_id: impl Into<String>, content: impl Into<MessageContent>) -> Self {
+        Self::Tool {
+            tool_call_id: tool_call_id.into(),
+            content: content.into(),
         }
+    }
+}
+
+impl From<AssistantMessage> for Message {
+    fn from(message: AssistantMessage) -> Self {
+        Self::Assistant(message)
     }
 }
 
@@ -282,10 +352,23 @@ pub struct ChoiceLogprobs {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Choice {
     pub index: u32,
-    pub message: Message,
+    #[serde(serialize_with = "with_role")]
+    pub message: AssistantMessage,
     pub finish_reason: Option<FinishReason>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub logprobs: Option<ChoiceLogprobs>,
+}
+
+/// Serializes a reply like the [`Message`] it becomes.
+fn with_role<S: Serializer>(message: &AssistantMessage, serializer: S) -> Result<S::Ok, S::Error> {
+    #[derive(Serialize)]
+    struct WithRole<'a> {
+        role: Role,
+        #[serde(flatten)]
+        message: &'a AssistantMessage,
+    }
+    let role = Role::Assistant;
+    WithRole { role, message }.serialize(serializer)
 }
 
 /// The `object` tag of a [`ChatCompletion`]: only `"chat.completion"`.
@@ -325,6 +408,9 @@ pub struct ToolCallDelta {
     pub r#type: Option<FunctionType>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub function: Option<FunctionCallDelta>,
+    /// See [`ToolCall::extra_content`].
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub extra_content: Option<Value>,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

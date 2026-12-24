@@ -5,7 +5,7 @@ use std::fmt::Write;
 use futures::TryStreamExt;
 use futures::future::join_all;
 
-use crate::messages::{ChatCompletion, ChatCompletionRequest, Message, Role, Usage};
+use crate::messages::{AssistantMessage, ChatCompletion, ChatCompletionRequest, Message, Usage};
 use crate::model::ChatModel;
 use crate::provider::{ChunkStream, LlmProvider};
 use crate::{Error, Result};
@@ -117,7 +117,7 @@ impl<P: LlmProvider> MixtureModel<P> {
         &self,
         request: &ChatCompletionRequest,
         usage: &mut Option<Usage>,
-    ) -> Result<Vec<Message>> {
+    ) -> Result<Vec<AssistantMessage>> {
         let requests = self.proposers.iter().map(|p| p.send(request.clone()));
 
         let mut answers = Vec::with_capacity(self.proposers.len());
@@ -181,22 +181,23 @@ fn add_usage(total: &mut Option<Usage>, usage: Option<Usage>) {
 fn with_answers(
     mut request: ChatCompletionRequest,
     prompt: &str,
-    answers: &[Message],
+    answers: &[AssistantMessage],
 ) -> ChatCompletionRequest {
     let text = format!("{prompt}\n\n{}", format_answers(answers));
     match request.messages.first_mut() {
-        Some(first) if first.role == Role::System => {
-            first.content = Some(match first.content.take() {
-                Some(content) if !content.is_empty() => format!("{content}\n\n{text}"),
-                _ => text,
-            });
+        Some(Message::System { content }) => {
+            let text = match &*content.text() {
+                "" => text,
+                content => format!("{content}\n\n{text}"),
+            };
+            *content = text.into();
         }
         _ => request.messages.insert(0, Message::system(text)),
     }
     request
 }
 
-fn format_answers(answers: &[Message]) -> String {
+fn format_answers(answers: &[AssistantMessage]) -> String {
     let mut text = "Responses from models:".to_owned();
     for (i, answer) in answers.iter().enumerate() {
         let content = answer.content.as_deref().unwrap_or_default().trim();

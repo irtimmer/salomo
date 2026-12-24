@@ -260,6 +260,7 @@ impl CodeMode {
                     name: function.tool.function.name.clone(),
                     arguments,
                 },
+                extra_content: None,
             };
             let tool = Some(&function.tool);
             async move {

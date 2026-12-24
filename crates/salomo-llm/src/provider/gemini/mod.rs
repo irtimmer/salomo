@@ -6,12 +6,11 @@ mod wire;
 use std::collections::HashMap;
 use std::env;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use futures::StreamExt;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
-use serde_json::{Map, Value};
+use serde_json::{Map, Value, json};
 
 use self::wire::{
     Candidate, Content, FunctionCallingConfig, FunctionCallingMode, FunctionDeclaration,
@@ -22,8 +21,9 @@ use super::openai::non_empty;
 use super::{ChunkStream, LlmProvider, response};
 use crate::messages::{
     ChatCompletion, ChatCompletionChunk, ChatCompletionChunkObject, ChatCompletionRequest,
-    ChunkChoice, CompletionTokensDetails, Delta, FinishReason, FunctionCallDelta, FunctionType,
-    Message, PromptTokensDetails, ResponseFormat, Role, ToolCallDelta, ToolChoice, Usage,
+    ChunkChoice, CompletionTokensDetails, ContentPart, Delta, FinishReason, FunctionCallDelta,
+    FunctionType, Message, MessageContent, PromptTokensDetails, ResponseFormat, Role,
+    ToolCallDelta, ToolChoice, Usage,
 };
 use crate::settings::ReasoningEffort;
 use crate::{DEFAULT_TIMEOUT, Error, Result, sse};
@@ -31,13 +31,9 @@ use crate::{DEFAULT_TIMEOUT, Error, Result, sse};
 const DEFAULT_BASE_URL: &str = "https://generativelanguage.googleapis.com/v1beta";
 
 /// Gemini 3 rejects a function call in the history without its thought
-/// signature. Signatures received from the API are remembered per tool call
-/// id; for calls not made through this provider (e.g. history from another
-/// model) Google documents this value to skip validation.
+/// signature. For calls without one (e.g. history from another model) Google
+/// documents this value to skip validation.
 const DUMMY_THOUGHT_SIGNATURE: &str = "skip_thought_signature_validator";
-
-/// Thought signatures by tool call id, shared with running streams.
-type Signatures = Arc<Mutex<HashMap<String, String>>>;
 
 /// Provider for the Google Gemini API.
 #[derive(Debug, Clone)]
@@ -45,7 +41,6 @@ pub struct GeminiProvider {
     client: reqwest::Client,
     base_url: String,
     include_thoughts: bool,
-    thought_signatures: Signatures,
 }
 
 impl GeminiProvider {
@@ -84,7 +79,6 @@ impl GeminiProvider {
             client: builder.build()?,
             base_url: base_url.trim_end_matches('/').to_owned(),
             include_thoughts: true,
-            thought_signatures: Signatures::default(),
         })
     }
 
@@ -109,12 +103,11 @@ impl GeminiProvider {
         let system: Vec<Part> = request
             .messages
             .iter()
-            .filter(|m| m.role == Role::System)
-            .filter_map(|m| m.content.clone().filter(|c| !c.is_empty()))
-            .map(|text| Part {
-                text: Some(text),
-                ..Default::default()
+            .filter_map(|message| match message {
+                Message::System { content } => Some(content_parts(content)),
+                _ => None,
             })
+            .flatten()
             .collect();
 
         let tools = request
@@ -160,7 +153,7 @@ impl GeminiProvider {
         }
 
         GenerateContentRequest {
-            contents: self.convert_messages(&request.messages),
+            contents: convert_messages(&request.messages),
             system_instruction: (!system.is_empty()).then_some(Content {
                 role: None,
                 parts: system,
@@ -171,80 +164,8 @@ impl GeminiProvider {
         }
     }
 
-    fn convert_messages(&self, messages: &[Message]) -> Vec<Content> {
-        let signatures = self
-            .thought_signatures
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner);
-        let mut contents: Vec<Content> = Vec::new();
-        // functionResponse requires the name of the function called
-        let mut tool_names: HashMap<&str, &str> = HashMap::new();
-
-        for message in messages {
-            let mut parts = Vec::new();
-            let role = match message.role {
-                // Sent as systemInstruction
-                Role::System => continue,
-                Role::User => {
-                    parts.push(text_part(message.content.clone().unwrap_or_default()));
-                    wire::Role::User
-                }
-                Role::Assistant => {
-                    // Reasoning is not sent back: Gemini only accepts its own thoughts via signatures
-                    if let Some(content) = message.content.as_ref().filter(|c| !c.is_empty()) {
-                        parts.push(text_part(content.clone()));
-                    }
-                    for (i, call) in message.tool_calls.iter().flatten().enumerate() {
-                        tool_names.insert(&call.id, &call.function.name);
-                        let signature = signatures
-                            .get(&call.id)
-                            .cloned()
-                            .or_else(|| (i == 0).then(|| DUMMY_THOUGHT_SIGNATURE.to_owned()));
-                        parts.push(Part {
-                            function_call: Some(wire::FunctionCall {
-                                id: Some(call.id.clone()),
-                                name: call.function.name.clone(),
-                                args: Some(parse_arguments(&call.function.arguments)),
-                            }),
-                            thought_signature: signature,
-                            ..Default::default()
-                        });
-                    }
-                    wire::Role::Model
-                }
-                Role::Tool => {
-                    let id = message.tool_call_id.as_deref().unwrap_or_default();
-                    parts.push(Part {
-                        function_response: Some(FunctionResponse {
-                            id: Some(id.to_owned()),
-                            name: tool_names.get(id).copied().unwrap_or_default().to_owned(),
-                            response: tool_response(message.content.as_deref()),
-                        }),
-                        ..Default::default()
-                    });
-                    wire::Role::User
-                }
-            };
-
-            if parts.is_empty() {
-                continue;
-            }
-            // Gemini expects alternating turns, e.g. all responses to parallel calls in one content
-            match contents.last_mut() {
-                Some(last) if last.role == Some(role) => last.parts.extend(parts),
-                _ => contents.push(Content {
-                    role: Some(role),
-                    parts,
-                }),
-            }
-        }
-
-        contents
-    }
-
     fn converter(&self, model: &str) -> Converter {
         Converter {
-            signatures: Arc::clone(&self.thought_signatures),
             id: unique_id("chatcmpl-"),
             created: SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -299,7 +220,6 @@ impl LlmProvider for GeminiProvider {
 /// Converts the responses of one completion to chunks, keeping track of tool
 /// call indices.
 struct Converter {
-    signatures: Signatures,
     id: String,
     created: i64,
     model: String,
@@ -349,13 +269,6 @@ impl Converter {
         for part in candidate.content.into_iter().flat_map(|c| c.parts) {
             if let Some(call) = part.function_call {
                 let id = call.id.unwrap_or_else(|| unique_id("call_"));
-                if let Some(signature) = part.thought_signature {
-                    self.signatures
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner)
-                        .insert(id.clone(), signature);
-                }
-
                 let count = self.tool_call_count.entry(index).or_default();
                 tool_calls.push(ToolCallDelta {
                     index: *count,
@@ -365,6 +278,9 @@ impl Converter {
                         name: Some(call.name),
                         arguments: Some(Value::Object(call.args.unwrap_or_default()).to_string()),
                     }),
+                    extra_content: part
+                        .thought_signature
+                        .map(|signature| json!({ "google": { "thought_signature": signature } })),
                 });
                 *count += 1;
             } else if let Some(text) = part.text {
@@ -396,6 +312,89 @@ impl Converter {
             finish_reason,
             logprobs: None,
         }
+    }
+}
+
+fn convert_messages(messages: &[Message]) -> Vec<Content> {
+    let mut contents: Vec<Content> = Vec::new();
+    // functionResponse requires the name of the function called
+    let mut tool_names: HashMap<&str, &str> = HashMap::new();
+
+    for message in messages {
+        let (role, parts) = match message {
+            // Sent as systemInstruction
+            Message::System { .. } => continue,
+            Message::User { content } => (wire::Role::User, content_parts(content)),
+            Message::Assistant(message) => {
+                // Reasoning is not sent back: Gemini only accepts its own thoughts via signatures
+                let content = message.content.clone().filter(|c| !c.is_empty());
+                let mut parts: Vec<_> = content.map(text_part).into_iter().collect();
+                for (i, call) in message.tool_calls.iter().flatten().enumerate() {
+                    tool_names.insert(&call.id, &call.function.name);
+                    let signature = call
+                        .extra_content
+                        .as_ref()
+                        .and_then(|extra| extra["google"]["thought_signature"].as_str())
+                        .or((i == 0).then_some(DUMMY_THOUGHT_SIGNATURE));
+                    parts.push(Part {
+                        function_call: Some(wire::FunctionCall {
+                            id: Some(call.id.clone()),
+                            name: call.function.name.clone(),
+                            args: Some(parse_arguments(&call.function.arguments)),
+                        }),
+                        thought_signature: signature.map(str::to_owned),
+                        ..Default::default()
+                    });
+                }
+                (wire::Role::Model, parts)
+            }
+            Message::Tool {
+                tool_call_id: id,
+                content,
+            } => {
+                let response = FunctionResponse {
+                    id: Some(id.clone()),
+                    name: tool_names
+                        .get(&**id)
+                        .copied()
+                        .unwrap_or_default()
+                        .to_owned(),
+                    response: tool_response(&content.text()),
+                };
+                let part = Part {
+                    function_response: Some(response),
+                    ..Default::default()
+                };
+                (wire::Role::User, vec![part])
+            }
+        };
+
+        if parts.is_empty() {
+            continue;
+        }
+        // Gemini expects alternating turns, e.g. all responses to parallel calls in one content
+        match contents.last_mut() {
+            Some(last) if last.role == Some(role) => last.parts.extend(parts),
+            _ => contents.push(Content {
+                role: Some(role),
+                parts,
+            }),
+        }
+    }
+
+    contents
+}
+
+fn content_parts(content: &MessageContent) -> Vec<Part> {
+    match content {
+        MessageContent::Text(text) if text.is_empty() => Vec::new(),
+        MessageContent::Text(text) => vec![text_part(text.clone())],
+        MessageContent::Parts(parts) => parts
+            .iter()
+            .map(|part| match part {
+                ContentPart::Text { text } => text_part(text.clone()),
+            })
+            .collect(),
     }
 }
 
@@ -472,10 +471,10 @@ fn parse_arguments(arguments: &str) -> Map<String, Value> {
 }
 
 /// Gemini requires an object as function response; anything else is wrapped.
-fn tool_response(content: Option<&str>) -> Map<String, Value> {
-    let value = match content.filter(|c| !c.is_empty()) {
-        None => Value::Null,
-        Some(content) => {
+fn tool_response(content: &str) -> Map<String, Value> {
+    let value = match content {
+        "" => Value::Null,
+        content => {
             serde_json::from_str(content).unwrap_or_else(|_| Value::String(content.to_owned()))
         }
     };

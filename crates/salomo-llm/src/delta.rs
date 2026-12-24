@@ -1,8 +1,8 @@
 //! Merging streamed chunks into a completion.
 
 use crate::messages::{
-    ChatCompletion, ChatCompletionChunk, ChatCompletionObject, Choice, ChoiceLogprobs, ChunkChoice,
-    Delta, FunctionCall, FunctionType, Message, Role, ToolCall, ToolCallDelta,
+    AssistantMessage, ChatCompletion, ChatCompletionChunk, ChatCompletionObject, Choice,
+    ChoiceLogprobs, ChunkChoice, Delta, FunctionCall, FunctionType, ToolCall, ToolCallDelta,
 };
 
 impl ChatCompletion {
@@ -36,16 +36,9 @@ impl ChatCompletion {
         let position = match self.choices.binary_search_by_key(&index, |c| c.index) {
             Ok(position) => position,
             Err(position) => {
-                let message = Message {
-                    role: Role::Assistant,
-                    content: None,
-                    reasoning_content: None,
-                    tool_calls: None,
-                    tool_call_id: None,
-                };
                 let choice = Choice {
                     index,
-                    message,
+                    message: AssistantMessage::default(),
                     finish_reason: None,
                     logprobs: None,
                 };
@@ -82,12 +75,9 @@ impl ChoiceLogprobs {
     }
 }
 
-impl Message {
+impl AssistantMessage {
     /// Merges a streamed delta into this message.
     pub fn apply_delta(&mut self, delta: &Delta) {
-        if let Some(role) = delta.role {
-            self.role = role;
-        }
         if let Some(content) = &delta.content {
             self.content.get_or_insert_default().push_str(content);
         }
@@ -113,6 +103,7 @@ impl Message {
                     name: String::new(),
                     arguments: String::new(),
                 },
+                extra_content: None,
             });
         }
         let tool_call = &mut tool_calls[index];
@@ -122,6 +113,9 @@ impl Message {
         }
         if let Some(r#type) = delta.r#type {
             tool_call.r#type = r#type;
+        }
+        if let Some(extra_content) = &delta.extra_content {
+            tool_call.extra_content = Some(extra_content.clone());
         }
         if let Some(function) = &delta.function {
             if let Some(name) = &function.name {

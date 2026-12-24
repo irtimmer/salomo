@@ -137,7 +137,7 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
     /// [`invoke`](Self::invoke), nor seen by [`Middleware::before_agent`]. A
     /// system message already in there is sent after it.
     pub fn system_prompt(mut self, prompt: impl Into<String>) -> Self {
-        self.system_prompt = Some(Message::system(prompt));
+        self.system_prompt = Some(Message::system(prompt.into()));
         self
     }
 
@@ -254,11 +254,10 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
             events.emit(Event::Reply(&choice));
             let reply = choice.message;
             if let Some(messages) = &mut changed.messages {
-                messages.push(reply.clone());
+                messages.push(reply.clone().into());
             }
-            messages.push(reply);
+            messages.push(reply.clone().into());
 
-            let reply = &messages[messages.len() - 1];
             let calls = reply.tool_calls.as_deref().unwrap_or_default();
             if calls.is_empty() {
                 let content = reply.content.as_deref().unwrap_or_default();

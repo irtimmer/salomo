@@ -5,7 +5,7 @@ use std::fmt::{self, Write};
 
 use async_trait::async_trait;
 use salomo_core::{Error, Middleware, Result, ToolCallRequest, ToolNext, ToolResult};
-use salomo_llm::{ChatModel, CompletionOptions, FunctionCall, LlmProvider, Message, Role, Tool};
+use salomo_llm::{ChatModel, CompletionOptions, FunctionCall, LlmProvider, Message, Tool};
 
 const SYSTEM_PROMPT: &str = "\
 You emulate a tool that is called by an AI agent. Given the tool definition, the conversation \
@@ -73,7 +73,7 @@ impl<C: Sync, P: LlmProvider> Middleware<C> for ToolEmulator<P> {
         };
 
         let messages = [
-            Message::system(&self.system),
+            Message::system(self.system.as_str()),
             Message::user(prompt(tool, request.messages, call)),
         ];
         let options = CompletionOptions::default();
@@ -97,28 +97,27 @@ fn prompt(tool: &Tool, messages: &[Message], call: &FunctionCall) -> String {
 /// Writes a message as plain text, so that the model does not mistake it for
 /// its own turns. The reasoning is left out.
 fn write_message(out: &mut String, message: &Message) -> fmt::Result {
-    let role = match message.role {
-        Role::System => "system",
-        Role::User => "user",
-        Role::Assistant => "assistant",
-        Role::Tool => "tool",
-    };
-    write!(out, "[{role}]")?;
-    if let Some(id) = &message.tool_call_id {
-        write!(out, " result of {id}")?;
-    }
-    writeln!(out)?;
-
-    if let Some(content) = message.content.as_deref().filter(|c| !c.is_empty()) {
-        writeln!(out, "{content}")?;
-    }
-    for call in message.tool_calls.iter().flatten() {
-        let function = &call.function;
-        writeln!(
-            out,
-            "call {}: {}({})",
-            call.id, function.name, function.arguments
-        )?;
+    match message {
+        Message::System { content } => writeln!(out, "[system]\n{}", content.text())?,
+        Message::User { content } => writeln!(out, "[user]\n{}", content.text())?,
+        Message::Tool {
+            tool_call_id: id,
+            content,
+        } => writeln!(out, "[tool] result of {id}\n{}", content.text())?,
+        Message::Assistant(reply) => {
+            writeln!(out, "[assistant]")?;
+            if let Some(content) = reply.content.as_deref().filter(|c| !c.is_empty()) {
+                writeln!(out, "{content}")?;
+            }
+            for call in reply.tool_calls.iter().flatten() {
+                let function = &call.function;
+                writeln!(
+                    out,
+                    "call {}: {}({})",
+                    call.id, function.name, function.arguments
+                )?;
+            }
+        }
     }
     writeln!(out)
 }
