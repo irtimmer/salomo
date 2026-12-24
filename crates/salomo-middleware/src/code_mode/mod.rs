@@ -262,6 +262,7 @@ impl CodeMode {
         next: ToolNext<'_, C>,
     ) -> Result<ToolResult> {
         let functions = &code_tool.stubs.functions;
+        let next = &next;
         let mut count = 0;
         let mut call: Box<sandbox::Call> = Box::new(|function, arguments| {
             count += 1;

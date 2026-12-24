@@ -136,7 +136,7 @@ impl<'a, C: Sync> ModelNext<'a, C> {
     }
 
     pub async fn run(
-        self,
+        &self,
         request: ModelRequest<'_>,
         ctx: &RunContext<'_, C>,
     ) -> Result<ChatCompletion> {
@@ -149,15 +149,6 @@ impl<'a, C: Sync> ModelNext<'a, C> {
         }
     }
 }
-
-// Not derived: that would require `C: Copy`
-impl<C: Sync> Clone for ModelNext<'_, C> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<C: Sync> Copy for ModelNext<'_, C> {}
 
 /// The rest of a tool call: the following middlewares, then the tool.
 pub struct ToolNext<'a, C: Sync> {
@@ -177,7 +168,7 @@ impl<'a, C: Sync> ToolNext<'a, C> {
     }
 
     pub async fn run(
-        self,
+        &self,
         request: ToolCallRequest<'_>,
         ctx: &RunContext<'_, C>,
     ) -> Result<ToolResult> {
@@ -190,11 +181,3 @@ impl<'a, C: Sync> ToolNext<'a, C> {
         }
     }
 }
-
-impl<C: Sync> Clone for ToolNext<'_, C> {
-    fn clone(&self) -> Self {
-        *self
-    }
-}
-
-impl<C: Sync> Copy for ToolNext<'_, C> {}
