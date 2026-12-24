@@ -4,6 +4,7 @@ use async_trait::async_trait;
 use salomo_llm::{ChatCompletion, Message, ModelSettings, ResponseFormat, Tool, ToolCall};
 
 use crate::agent::Result;
+use crate::run::RunContext;
 use crate::tools::{BoxError, ToolResult};
 
 /// A model call about to be made.
@@ -39,6 +40,9 @@ pub struct ToolCallRequest<'a> {
 /// `before_agent` runs first, its `wrap_*` are the outermost, and its
 /// `after_agent` runs last. An error from any hook ends the run.
 ///
+/// One middleware serves all runs, also at the same time: keep what belongs to a
+/// run in [`RunContext::state`].
+///
 /// To change a request, pass on a new one borrowing the changed data:
 ///
 /// ```ignore
@@ -52,13 +56,21 @@ pub trait Middleware<C: Sync = ()>: Send + Sync {
     /// Called once at the start of a run with the input messages.
     ///
     /// Changes to `messages` are kept, also when the run fails.
-    async fn before_agent(&self, messages: &mut Vec<Message>, ctx: &C) -> Result<(), BoxError> {
+    async fn before_agent(
+        &self,
+        messages: &mut Vec<Message>,
+        ctx: &RunContext<'_, C>,
+    ) -> Result<(), BoxError> {
         Ok(())
     }
 
     /// Called once when a run succeeds, with the messages it produced; the
     /// last one is the final reply.
-    async fn after_agent(&self, messages: &[Message], ctx: &C) -> Result<(), BoxError> {
+    async fn after_agent(
+        &self,
+        messages: &[Message],
+        ctx: &RunContext<'_, C>,
+    ) -> Result<(), BoxError> {
         Ok(())
     }
 
@@ -67,7 +79,7 @@ pub trait Middleware<C: Sync = ()>: Send + Sync {
     async fn wrap_model(
         &self,
         request: ModelRequest<'_>,
-        ctx: &C,
+        ctx: &RunContext<'_, C>,
         next: ModelNext<'_, C>,
     ) -> Result<ChatCompletion> {
         next.run(request, ctx).await
@@ -81,7 +93,7 @@ pub trait Middleware<C: Sync = ()>: Send + Sync {
     async fn wrap_tool_call(
         &self,
         request: ToolCallRequest<'_>,
-        ctx: &C,
+        ctx: &RunContext<'_, C>,
         next: ToolNext<'_, C>,
     ) -> Result<ToolResult> {
         next.run(request, ctx).await
@@ -117,7 +129,11 @@ impl<'a, C: Sync> ModelNext<'a, C> {
         }
     }
 
-    pub async fn run(self, request: ModelRequest<'_>, ctx: &C) -> Result<ChatCompletion> {
+    pub async fn run(
+        self,
+        request: ModelRequest<'_>,
+        ctx: &RunContext<'_, C>,
+    ) -> Result<ChatCompletion> {
         match self.middlewares.split_first() {
             Some((first, rest)) => {
                 let next = Self::new(rest, self.endpoint);
@@ -154,13 +170,17 @@ impl<'a, C: Sync> ToolNext<'a, C> {
         }
     }
 
-    pub async fn run(self, request: ToolCallRequest<'_>, ctx: &C) -> Result<ToolResult> {
+    pub async fn run(
+        self,
+        request: ToolCallRequest<'_>,
+        ctx: &RunContext<'_, C>,
+    ) -> Result<ToolResult> {
         match self.middlewares.split_first() {
             Some((first, rest)) => {
                 let next = Self::new(rest, self.endpoint);
                 first.wrap_tool_call(request, ctx, next).await
             }
-            None => Ok(self.endpoint.call_tool(request, ctx).await),
+            None => Ok(self.endpoint.call_tool(request, ctx.context).await),
         }
     }
 }

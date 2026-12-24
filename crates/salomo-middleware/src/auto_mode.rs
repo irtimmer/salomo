@@ -3,7 +3,7 @@
 use std::collections::HashSet;
 
 use async_trait::async_trait;
-use salomo_core::{Error, Middleware, Result, ToolCallRequest, ToolNext, ToolResult};
+use salomo_core::{Error, Middleware, Result, RunContext, ToolCallRequest, ToolNext, ToolResult};
 use salomo_llm::{Answer, DecisionModel, DecisionProvider, Message, NoulCriteria, Question};
 use serde_json::{Value, json};
 
@@ -115,7 +115,7 @@ impl<C: Sync, P: DecisionProvider> Middleware<C> for AutoMode<P> {
     async fn wrap_tool_call(
         &self,
         request: ToolCallRequest<'_>,
-        ctx: &C,
+        ctx: &RunContext<'_, C>,
         next: ToolNext<'_, C>,
     ) -> Result<ToolResult> {
         let name = &request.call.function.name;

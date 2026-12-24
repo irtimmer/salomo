@@ -14,6 +14,7 @@ use salomo_llm::{
     ResponseFormat, Tool, Usage,
 };
 use serde_json::Value;
+use uuid::Uuid;
 
 pub use builder::AgentBuilder;
 
@@ -21,6 +22,7 @@ use crate::middleware::{
     Middleware, ModelEndpoint, ModelNext, ModelRequest, ToolCallRequest, ToolEndpoint, ToolNext,
 };
 use crate::output::Output;
+use crate::run::{RunContext, State};
 use crate::tools::{BoxError, ToolResult, ToolSet};
 
 #[derive(Debug, thiserror::Error)]
@@ -145,20 +147,26 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
     async fn run_guarded<'m>(
         &self,
         messages: &'m mut Vec<Message>,
-        ctx: &C,
+        context: &C,
         on_event: Option<OnEvent<'_>>,
     ) -> Result<Response<'m, O>> {
+        let mut ctx = RunContext {
+            context,
+            run_id: &Uuid::new_v4().to_string(),
+            step: 0,
+            state: &State::default(),
+        };
         for middleware in &self.middlewares {
-            let result = middleware.before_agent(messages, ctx).await;
+            let result = middleware.before_agent(messages, &ctx).await;
             result.map_err(Error::Middleware)?;
         }
 
         let mut guard = RunMessages::new(messages, self.system_prompt.clone());
         let events = Events(on_event.map(Mutex::new));
-        let (output, usage) = self.run(guard.all(), ctx, &events).await?;
+        let (output, usage) = self.run(guard.all(), &mut ctx, &events).await?;
 
         for middleware in self.middlewares.iter().rev() {
-            let result = middleware.after_agent(guard.added(), ctx).await;
+            let result = middleware.after_agent(guard.added(), &ctx).await;
             result.map_err(Error::Middleware)?;
         }
 
@@ -172,11 +180,13 @@ impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
     async fn run(
         &self,
         messages: &mut Vec<Message>,
-        ctx: &C,
+        ctx: &mut RunContext<'_, C>,
         events: &Events<'_>,
     ) -> Result<(O, Option<Usage>)> {
         let mut usage: Option<Usage> = None;
-        for _ in 0..self.max_iterations {
+        for step in 1..=self.max_iterations {
+            ctx.step = step;
+            let ctx = &*ctx;
             let request = ModelRequest {
                 messages,
                 tools: &self.tools,

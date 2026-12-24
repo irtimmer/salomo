@@ -9,7 +9,7 @@ mod sandbox;
 mod stubs;
 mod value;
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
@@ -19,9 +19,12 @@ use futures::lock::Mutex;
 use monty_pool::{Checkout, PoolError, ReplConfig, ResumeValue};
 use monty_types::{ExcType, MontyException, TypeCheckingConfig, TypeCheckingFormat};
 use salomo_core::{
-    Error, Middleware, ModelNext, ModelRequest, Result, ToolCallRequest, ToolNext, ToolResult,
+    BoxError, Error, Middleware, ModelNext, ModelRequest, Result, RunContext, ToolCallRequest,
+    ToolNext, ToolResult,
 };
-use salomo_llm::{ChatCompletion, FunctionCall, FunctionDefinition, FunctionType, Tool, ToolCall};
+use salomo_llm::{
+    ChatCompletion, FunctionCall, FunctionDefinition, FunctionType, Message, Tool, ToolCall,
+};
 use serde_json::{Value, json};
 
 pub use monty_pool::{Pool, PoolConfig};
@@ -64,6 +67,15 @@ pub struct CodeMode {
     limits: ResourceLimits,
     max_output: usize,
     persist: bool,
+}
+
+/// What is kept during a run, by the name of the code tool: an agent can have
+/// several of these middlewares.
+#[derive(Default)]
+struct RunStates(std::sync::Mutex<HashMap<String, Arc<RunState>>>);
+
+#[derive(Default)]
+struct RunState {
     /// The last one offered: the call only has the code tool itself.
     code_tool: std::sync::Mutex<Option<Arc<CodeTool>>>,
     /// The session to continue. Taken out while it is used, so that it ends
@@ -100,8 +112,6 @@ impl CodeMode {
             },
             max_output: 20_000,
             persist: false,
-            code_tool: std::sync::Mutex::default(),
-            session: Mutex::default(),
         }
     }
 
@@ -138,16 +148,22 @@ impl CodeMode {
         self
     }
 
-    /// Keeps variables, functions and imports for the next scripts, also those
-    /// of later runs of the agent. Scripts then run one at a time.
+    /// Keeps variables, functions and imports for the next scripts of the same
+    /// run of the agent. Its scripts then run one at a time.
     pub fn persist(mut self, persist: bool) -> Self {
         self.persist = persist;
         self
     }
 
+    fn run_state<C>(&self, ctx: &RunContext<'_, C>) -> Arc<RunState> {
+        let states = ctx.state.get_or_default::<RunStates>();
+        let mut states = lock(&states.0);
+        states.entry(self.tool_name.clone()).or_default().clone()
+    }
+
     /// The code tool for these tools, kept until the tools change.
-    fn code_tool(&self, tools: Vec<Tool>) -> Arc<CodeTool> {
-        let mut current = self.lock_code_tool();
+    fn code_tool(&self, state: &RunState, tools: Vec<Tool>) -> Arc<CodeTool> {
+        let mut current = lock(&state.code_tool);
         match &*current {
             Some(code_tool) if code_tool.tools == tools => code_tool.clone(),
             _ => {
@@ -175,12 +191,6 @@ impl CodeMode {
         }
     }
 
-    fn lock_code_tool(&self) -> std::sync::MutexGuard<'_, Option<Arc<CodeTool>>> {
-        self.code_tool
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-    }
-
     /// Runs the code in a session of its own or, when persisting, in the one
     /// of the previous script.
     async fn run<C: Sync>(
@@ -188,7 +198,7 @@ impl CodeMode {
         code: String,
         code_tool: &Arc<CodeTool>,
         request: ToolCallRequest<'_>,
-        ctx: &C,
+        ctx: &RunContext<'_, C>,
         next: ToolNext<'_, C>,
     ) -> Result<ToolResult> {
         if !self.persist {
@@ -201,7 +211,8 @@ impl CodeMode {
             return Ok(response);
         }
 
-        let mut kept = self.session.lock().await;
+        let state = self.run_state(ctx);
+        let mut kept = state.session.lock().await;
         // Other signatures cannot be checked together with the old code
         let session = kept
             .take()
@@ -246,7 +257,7 @@ impl CodeMode {
         code: String,
         code_tool: &CodeTool,
         request: ToolCallRequest<'_>,
-        ctx: &C,
+        ctx: &RunContext<'_, C>,
         next: ToolNext<'_, C>,
     ) -> Result<ToolResult> {
         let functions = &code_tool.stubs.functions;
@@ -345,10 +356,19 @@ impl CodeMode {
 
 #[async_trait]
 impl<C: Sync> Middleware<C> for CodeMode {
+    async fn after_agent(&self, _: &[Message], ctx: &RunContext<'_, C>) -> Result<(), BoxError> {
+        let session = self.run_state(ctx).session.lock().await.take();
+        if let Some(session) = session {
+            // Gives the worker back; the run is complete even if that fails
+            let _ = session.checkout.finish().await;
+        }
+        Ok(())
+    }
+
     async fn wrap_model(
         &self,
         request: ModelRequest<'_>,
-        ctx: &C,
+        ctx: &RunContext<'_, C>,
         next: ModelNext<'_, C>,
     ) -> Result<ChatCompletion> {
         let in_code = |tool: &Tool| match &self.tools {
@@ -362,7 +382,7 @@ impl<C: Sync> Middleware<C> for CodeMode {
             return Err(Error::Middleware(message.into()));
         }
 
-        tools.push(self.code_tool(selected).tool.clone());
+        tools.push(self.code_tool(&self.run_state(ctx), selected).tool.clone());
         let request = ModelRequest {
             tools: &tools,
             ..request
@@ -373,11 +393,11 @@ impl<C: Sync> Middleware<C> for CodeMode {
     async fn wrap_tool_call(
         &self,
         request: ToolCallRequest<'_>,
-        ctx: &C,
+        ctx: &RunContext<'_, C>,
         next: ToolNext<'_, C>,
     ) -> Result<ToolResult> {
         let function = &request.call.function;
-        let code_tool = self.lock_code_tool().clone();
+        let code_tool = lock(&self.run_state(ctx).code_tool).clone();
         let code_tool = match code_tool {
             Some(code_tool) if function.name == self.tool_name => code_tool,
             _ => return next.run(request, ctx).await,
@@ -401,6 +421,10 @@ impl<C: Sync> Middleware<C> for CodeMode {
             )),
         }
     }
+}
+
+fn lock<T>(mutex: &std::sync::Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Problems with the pool itself, which the model cannot do anything about.
