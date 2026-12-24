@@ -81,12 +81,13 @@ async fn run(args: Args) -> Result<(), BoxError> {
         Some(path) => McpConfig::load(path)?.connect().await?,
         None => Vec::new(),
     };
-    let mut agent = Agent::new(model.into(), toolsets)
-        .await?
+    let mut agent = Agent::builder(model.into())
+        .toolsets(toolsets)
         .logprobs(args.logprobs);
     if let Some(code_mode) = code_mode {
-        agent = agent.with_middleware(code_mode);
+        agent = agent.middleware(code_mode);
     }
+    let agent = agent.build().await?;
 
     let mut messages: Vec<_> = args.system.map(Message::system).into_iter().collect();
     let renderer = Renderer::default()

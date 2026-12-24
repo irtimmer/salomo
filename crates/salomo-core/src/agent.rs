@@ -1,5 +1,7 @@
 //! Agent running the model and its tool calls.
 
+mod builder;
+
 use std::collections::{BTreeMap, HashMap};
 use std::marker::PhantomData;
 use std::sync::{Mutex, PoisonError};
@@ -12,6 +14,8 @@ use salomo_llm::{
     ResponseFormat, Tool, Usage,
 };
 use serde_json::Value;
+
+pub use builder::AgentBuilder;
 
 use crate::middleware::{
     Middleware, ModelEndpoint, ModelNext, ModelRequest, ToolCallRequest, ToolEndpoint, ToolNext,
@@ -72,9 +76,7 @@ pub enum Event<'a> {
 
 pub type Result<T, E = Error> = std::result::Result<T, E>;
 
-const DEFAULT_MAX_ITERATIONS: usize = 20;
-
-/// An agent answering with `O`: plain text by default, see [`Agent::with_output`].
+/// An agent answering with `O`: plain text by default, see [`AgentBuilder::output`].
 pub struct Agent<P: LlmProvider, C: Sync = (), O = String> {
     model: ChatModel<P>,
     system_prompt: Option<Message>,
@@ -89,76 +91,22 @@ pub struct Agent<P: LlmProvider, C: Sync = (), O = String> {
 }
 
 impl<P: LlmProvider, C: Sync> Agent<P, C> {
-    /// Creates an agent with the tools of `toolsets`, answering in plain text.
+    /// Starts building an agent, by default without tools and answering in
+    /// plain text.
     ///
-    /// On failure the toolsets are closed.
-    pub async fn new(model: ChatModel<P>, mut toolsets: Vec<Box<dyn ToolSet<C>>>) -> Result<Self> {
-        match collect_tools(&toolsets).await {
-            Ok((tools, routes)) => Ok(Self {
-                model,
-                system_prompt: None,
-                toolsets,
-                tools,
-                routes,
-                middlewares: Vec::new(),
-                max_iterations: DEFAULT_MAX_ITERATIONS,
-                response_format: None,
-                logprobs: false,
-                output: PhantomData,
-            }),
-            Err(e) => {
-                close_all(&mut toolsets).await;
-                Err(e)
-            }
-        }
+    /// ```ignore
+    /// let agent = Agent::builder(model)
+    ///     .system_prompt("Be brief.")
+    ///     .tool(toolify("read_file", read_file))
+    ///     .build()
+    ///     .await?;
+    /// ```
+    pub fn builder(model: ChatModel<P>) -> AgentBuilder<P, C> {
+        AgentBuilder::new(model)
     }
 }
 
 impl<P: LlmProvider, C: Sync, O: Output> Agent<P, C, O> {
-    /// Makes the agent answer with `T`, such as [`Json`](crate::Json) of a type.
-    pub fn with_output<T: Output>(self) -> Agent<P, C, T> {
-        Agent {
-            model: self.model,
-            system_prompt: self.system_prompt,
-            toolsets: self.toolsets,
-            tools: self.tools,
-            routes: self.routes,
-            middlewares: self.middlewares,
-            max_iterations: self.max_iterations,
-            response_format: T::response_format(),
-            logprobs: self.logprobs,
-            output: PhantomData,
-        }
-    }
-
-    /// Sends `prompt` as a system message ahead of the conversation.
-    ///
-    /// It is part of every model call, but never of the `messages` passed to
-    /// [`invoke`](Self::invoke), nor seen by [`Middleware::before_agent`]. A
-    /// system message already in there is sent after it.
-    pub fn system_prompt(mut self, prompt: impl Into<String>) -> Self {
-        self.system_prompt = Some(Message::system(prompt.into()));
-        self
-    }
-
-    pub fn max_iterations(mut self, max_iterations: usize) -> Self {
-        self.max_iterations = max_iterations;
-        self
-    }
-
-    /// Asks the model for the logprobs of the generated tokens, reported in
-    /// [`Event::Delta`] and [`Event::Reply`].
-    pub fn logprobs(mut self, logprobs: bool) -> Self {
-        self.logprobs = logprobs;
-        self
-    }
-
-    /// Adds a middleware, inside the ones added before.
-    pub fn with_middleware(mut self, middleware: impl Middleware<C> + 'static) -> Self {
-        self.middlewares.push(Box::new(middleware));
-        self
-    }
-
     /// The tools of the toolsets, as offered to the model.
     pub fn tools(&self) -> &[Tool] {
         &self.tools

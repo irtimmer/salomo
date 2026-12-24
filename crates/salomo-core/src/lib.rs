@@ -6,7 +6,7 @@ pub mod output;
 mod schema;
 pub mod tools;
 
-pub use agent::{Agent, Error, Event, Response, Result};
+pub use agent::{Agent, AgentBuilder, Error, Event, Response, Result};
 pub use middleware::{Middleware, ModelNext, ModelRequest, ToolCallRequest, ToolNext};
 pub use output::{Json, Output};
 #[cfg(feature = "mcp")]
