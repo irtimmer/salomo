@@ -2,8 +2,9 @@
 
 use std::borrow::Cow;
 use std::ops::AddAssign;
+use std::sync::Arc;
 
-use derive_more::From;
+use derive_more::{Deref, DerefMut, From};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 use serde_with::skip_serializing_none;
@@ -232,20 +233,46 @@ impl Message {
     }
 }
 
-/// A request for a completion. The conversation and tools can be borrowed, so
-/// that they are not copied for every call.
+/// A list of messages. Cloning it only copies the list: the messages themselves
+/// are shared.
+#[derive(Debug, Clone, Default, PartialEq, From, Deref, DerefMut, Serialize, Deserialize)]
+pub struct Messages(Vec<Arc<Message>>);
+
+impl Messages {
+    pub fn push(&mut self, message: impl Into<Arc<Message>>) {
+        self.0.push(message.into());
+    }
+}
+
+impl<M: Into<Arc<Message>>> FromIterator<M> for Messages {
+    fn from_iter<I: IntoIterator<Item = M>>(messages: I) -> Self {
+        Self(messages.into_iter().map(Into::into).collect())
+    }
+}
+
+impl IntoIterator for Messages {
+    type Item = Arc<Message>;
+    type IntoIter = std::vec::IntoIter<Arc<Message>>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.0.into_iter()
+    }
+}
+
+/// A request for a completion. The messages and tools are shared, so that they
+/// are not copied for every call.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct ChatCompletionRequest<'a> {
+pub struct ChatCompletionRequest {
     pub model: String,
-    pub messages: Cow<'a, [Message]>,
+    pub messages: Messages,
     #[serde(flatten)]
-    pub options: CompletionOptions<'a>,
+    pub options: CompletionOptions,
 }
 
 /// The optional part of a [`ChatCompletionRequest`].
 #[skip_serializing_none]
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
-pub struct CompletionOptions<'a> {
+pub struct CompletionOptions {
     /// What is not set comes from the settings of the model.
     #[serde(flatten)]
     pub settings: ModelSettings,
@@ -253,7 +280,7 @@ pub struct CompletionOptions<'a> {
     pub top_logprobs: Option<u32>,
     /// Left out when empty, as some servers reject an empty list.
     #[serde(default, skip_serializing_if = "<[_]>::is_empty")]
-    pub tools: Cow<'a, [Tool]>,
+    pub tools: Arc<[Tool]>,
     pub tool_choice: Option<ToolChoice>,
     pub parallel_tool_calls: Option<bool>,
     pub response_format: Option<ResponseFormat>,

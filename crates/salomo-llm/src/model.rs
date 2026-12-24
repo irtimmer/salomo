@@ -37,8 +37,8 @@ impl ChatModel {
 
     pub async fn completion(
         &self,
-        messages: &[Message],
-        options: CompletionOptions<'_>,
+        messages: impl IntoIterator<Item = impl Into<Arc<Message>>>,
+        options: CompletionOptions,
     ) -> Result<ChatCompletion> {
         let request = self.request(messages, options);
         self.provider.completion(&request).await
@@ -47,21 +47,21 @@ impl ChatModel {
     /// Streams the completion; merge the chunks with [`ChatCompletion::append_chunk`].
     pub async fn stream(
         &self,
-        messages: &[Message],
-        options: CompletionOptions<'_>,
+        messages: impl IntoIterator<Item = impl Into<Arc<Message>>>,
+        options: CompletionOptions,
     ) -> Result<ChunkStream> {
         let request = self.request(messages, options);
         self.provider.stream(&request).await
     }
 
-    fn request<'a>(
+    fn request(
         &self,
-        messages: &'a [Message],
-        options: CompletionOptions<'a>,
-    ) -> ChatCompletionRequest<'a> {
+        messages: impl IntoIterator<Item = impl Into<Arc<Message>>>,
+        options: CompletionOptions,
+    ) -> ChatCompletionRequest {
         ChatCompletionRequest {
             model: self.model.clone(),
-            messages: messages.into(),
+            messages: messages.into_iter().collect(),
             options: CompletionOptions {
                 settings: options.settings.or(&self.settings),
                 ..options

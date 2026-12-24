@@ -1,6 +1,7 @@
 //! Hooks into the runs of an agent.
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use salomo_llm::{ChatCompletion, Message, ModelSettings, ResponseFormat, Tool, ToolCall};
@@ -11,8 +12,8 @@ use crate::tools::{BoxError, ToolResult};
 
 #[derive(Debug, Clone, Copy)]
 pub struct ModelRequest<'a> {
-    pub messages: &'a [Message],
-    pub tools: &'a [Tool],
+    pub messages: &'a [Arc<Message>],
+    pub tools: &'a Arc<[Tool]>,
     pub response_format: Option<&'a ResponseFormat>,
     /// How to generate the reply: the settings of the agent's model, unless
     /// changed by a middleware. What is not set still comes from the model.
@@ -28,7 +29,7 @@ pub struct ToolCallRequest<'a> {
     pub tool: Option<&'a Tool>,
     /// The conversation leading up to the call, ending with the reply that
     /// made it.
-    pub messages: &'a [Message],
+    pub messages: &'a [Arc<Message>],
 }
 
 /// Hooks into the runs of an [`Agent`](crate::Agent); implement only the
@@ -46,7 +47,7 @@ pub struct ToolCallRequest<'a> {
 ///
 /// ```ignore
 /// let mut messages = request.messages.to_vec();
-/// messages.insert(0, Message::system("Be brief."));
+/// messages.insert(0, Message::system("Be brief.").into());
 /// next.run(ModelRequest { messages: &messages, ..request }, ctx).await
 /// ```
 #[async_trait]
@@ -60,7 +61,7 @@ pub trait Middleware<C: Sync = ()>: Send + Sync {
     /// what was changed.
     async fn before_agent(
         &self,
-        messages: &mut Cow<'_, [Message]>,
+        messages: &mut Cow<'_, [Arc<Message>]>,
         ctx: &RunContext<'_, C>,
     ) -> Result<(), BoxError> {
         Ok(())
@@ -70,7 +71,7 @@ pub trait Middleware<C: Sync = ()>: Send + Sync {
     /// last one is the final reply.
     async fn after_agent(
         &self,
-        messages: &[Message],
+        messages: &[Arc<Message>],
         ctx: &RunContext<'_, C>,
     ) -> Result<(), BoxError> {
         Ok(())

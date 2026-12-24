@@ -42,7 +42,7 @@ impl OpenAIProvider {
 #[derive(Serialize)]
 struct StreamRequest<'a> {
     #[serde(flatten)]
-    request: &'a ChatCompletionRequest<'a>,
+    request: &'a ChatCompletionRequest,
     stream: bool,
     stream_options: StreamOptions,
 }
@@ -55,12 +55,12 @@ struct StreamOptions {
 
 #[async_trait]
 impl LlmProvider for OpenAIProvider {
-    async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
+    async fn completion(&self, request: &ChatCompletionRequest) -> Result<ChatCompletion> {
         let url = format!("{}/chat/completions", self.base_url);
         response::read(self.client.post(url).json(request).send().await?).await
     }
 
-    async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {
+    async fn stream(&self, request: &ChatCompletionRequest) -> Result<ChunkStream> {
         let request = StreamRequest {
             request,
             stream: true,

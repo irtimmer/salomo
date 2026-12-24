@@ -144,8 +144,8 @@ fn state(request: ToolCallRequest<'_>, max_messages: usize) -> Value {
     let skipped = request.messages.len().saturating_sub(max_messages);
     let messages: Vec<_> = request.messages[skipped..]
         .iter()
-        .cloned()
-        .map(|mut message| {
+        .map(|message| {
+            let mut message = Message::clone(message);
             if let Message::Assistant(reply) = &mut message {
                 reply.reasoning_content = None;
                 for call in reply.tool_calls.iter_mut().flatten() {

@@ -23,7 +23,7 @@ impl<C: Sync> AgentBuilder<C> {
                 model,
                 system_prompt: None,
                 toolsets: Vec::new(),
-                tools: Vec::new(),
+                tools: Vec::new().into(),
                 routes: HashMap::new(),
                 middlewares: Vec::new(),
                 max_iterations: DEFAULT_MAX_ITERATIONS,
@@ -64,7 +64,7 @@ impl<C: Sync + 'static, O: Output> AgentBuilder<C, O> {
     /// to [`Agent::invoke`], nor seen by [`Middleware::before_agent`]. A system
     /// message already in there is sent after it.
     pub fn system_prompt(mut self, prompt: impl Into<String>) -> Self {
-        self.agent.system_prompt = Some(Message::system(prompt.into()));
+        self.agent.system_prompt = Some(Message::system(prompt.into()).into());
         self
     }
 

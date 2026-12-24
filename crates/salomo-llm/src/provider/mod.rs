@@ -21,9 +21,9 @@ pub type ChunkStream = BoxStream<'static, Result<ChatCompletionChunk>>;
 
 #[async_trait]
 pub trait LlmProvider: Send + Sync {
-    async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion>;
+    async fn completion(&self, request: &ChatCompletionRequest) -> Result<ChatCompletion>;
 
-    async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream>;
+    async fn stream(&self, request: &ChatCompletionRequest) -> Result<ChunkStream>;
 }
 
 #[async_trait]

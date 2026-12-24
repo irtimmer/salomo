@@ -2,6 +2,7 @@
 
 use std::collections::HashSet;
 use std::fmt::{self, Write};
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use salomo_core::{Error, Middleware, Result, RunContext, ToolCallRequest, ToolNext, ToolResult};
@@ -77,14 +78,14 @@ impl<C: Sync> Middleware<C> for ToolEmulator {
             Message::user(prompt(tool, request.messages, call)),
         ];
         let options = CompletionOptions::default();
-        let completion = self.model.completion(&messages, options).await?;
+        let completion = self.model.completion(messages, options).await?;
         let choice = completion.choices.into_iter().next();
         let reply = choice.ok_or(Error::NoChoices)?.message;
         Ok(ToolResult::Success(reply.content.unwrap_or_default()))
     }
 }
 
-fn prompt(tool: &Tool, messages: &[Message], call: &FunctionCall) -> String {
+fn prompt(tool: &Tool, messages: &[Arc<Message>], call: &FunctionCall) -> String {
     let definition =
         serde_json::to_string_pretty(&tool.function).expect("a definition is valid JSON");
     let mut prompt = format!("# Tool definition\n{definition}\n\n# Conversation so far\n");

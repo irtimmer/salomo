@@ -1,6 +1,5 @@
 //! Mixture of agents on the level of a single model call.
 
-use std::borrow::Cow;
 use std::fmt::Write;
 use std::sync::Arc;
 
@@ -9,7 +8,8 @@ use futures::TryStreamExt;
 use futures::future::join_all;
 
 use crate::messages::{
-    AssistantMessage, ChatCompletion, ChatCompletionRequest, CompletionOptions, Message, Usage,
+    AssistantMessage, ChatCompletion, ChatCompletionRequest, CompletionOptions, Message, Messages,
+    Usage,
 };
 use crate::model::ChatModel;
 use crate::provider::{ChunkStream, LlmProvider};
@@ -84,13 +84,10 @@ impl MixtureModel {
 
     /// Runs the proposers; returns the messages for the aggregator and the
     /// usage so far.
-    async fn propose<'a>(
-        &self,
-        request: &'a ChatCompletionRequest<'_>,
-    ) -> Result<(Cow<'a, [Message]>, Option<Usage>)> {
-        let messages = &*request.messages;
+    async fn propose(&self, request: &ChatCompletionRequest) -> Result<(Messages, Option<Usage>)> {
+        let messages = &request.messages;
         if self.proposers.is_empty() {
-            return Ok((messages.into(), None));
+            return Ok((messages.clone(), None));
         }
 
         let options = CompletionOptions {
@@ -106,18 +103,18 @@ impl MixtureModel {
         }
 
         let messages = with_answers(messages, &self.aggregate_prompt, &answers);
-        Ok((messages.into(), usage))
+        Ok((messages, usage))
     }
 
     /// The answers of the proposers that succeed, at least one.
     async fn answers(
         &self,
-        messages: &[Message],
-        options: &CompletionOptions<'_>,
+        messages: &Messages,
+        options: &CompletionOptions,
         usage: &mut Option<Usage>,
     ) -> Result<Vec<AssistantMessage>> {
         let proposers = self.proposers.iter();
-        let requests = proposers.map(|p| p.completion(messages, options.clone()));
+        let requests = proposers.map(|p| p.completion(messages.clone(), options.clone()));
 
         let mut answers = Vec::with_capacity(self.proposers.len());
         let mut error = None;
@@ -140,18 +137,18 @@ impl MixtureModel {
 
 #[async_trait]
 impl LlmProvider for MixtureModel {
-    async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
+    async fn completion(&self, request: &ChatCompletionRequest) -> Result<ChatCompletion> {
         let (messages, usage) = self.propose(request).await?;
         let options = request.options.clone();
-        let mut completion = self.aggregator.completion(&messages, options).await?;
+        let mut completion = self.aggregator.completion(messages, options).await?;
         add_usage(&mut completion.usage, usage);
         Ok(completion)
     }
 
-    async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {
+    async fn stream(&self, request: &ChatCompletionRequest) -> Result<ChunkStream> {
         let (messages, usage) = self.propose(request).await?;
         let options = request.options.clone();
-        let chunks = self.aggregator.stream(&messages, options).await?;
+        let chunks = self.aggregator.stream(messages, options).await?;
         let Some(usage) = usage else {
             return Ok(chunks);
         };
@@ -180,18 +177,18 @@ fn add_usage(total: &mut Option<Usage>, usage: Option<Usage>) {
 
 /// Adds the prompt and answers to the leading system message, as some chat
 /// templates reject a second one.
-fn with_answers(messages: &[Message], prompt: &str, answers: &[AssistantMessage]) -> Vec<Message> {
+fn with_answers(messages: &Messages, prompt: &str, answers: &[AssistantMessage]) -> Messages {
     let text = format!("{prompt}\n\n{}", format_answers(answers));
-    let mut messages = messages.to_vec();
-    match messages.first_mut() {
+    let mut messages = messages.clone();
+    match messages.first().map(Arc::as_ref) {
         Some(Message::System { content }) => {
             let text = match &*content.text() {
                 "" => text,
                 content => format!("{content}\n\n{text}"),
             };
-            *content = text.into();
+            messages[0] = Message::system(text).into();
         }
-        _ => messages.insert(0, Message::system(text)),
+        _ => messages.insert(0, Message::system(text).into()),
     }
     messages
 }

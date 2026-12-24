@@ -4,14 +4,14 @@ use std::any::{Any, TypeId};
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
-use salomo_llm::Message;
+use salomo_llm::{Message, Messages};
 
 /// A conversation with an agent, continued by every run on it.
 ///
 /// Create one from its messages: `Conversation::from(vec![Message::user("Hi")])`.
 #[derive(Debug, Default)]
 pub struct Conversation {
-    pub messages: Vec<Message>,
+    pub messages: Messages,
     /// Data of the middlewares, see [`RunContext::conversation_state`].
     pub state: State,
 }
@@ -19,7 +19,7 @@ pub struct Conversation {
 impl From<Vec<Message>> for Conversation {
     fn from(messages: Vec<Message>) -> Self {
         Self {
-            messages,
+            messages: messages.into_iter().collect(),
             state: State::default(),
         }
     }

@@ -5,14 +5,14 @@ mod builder;
 use std::borrow::Cow;
 use std::collections::HashMap;
 use std::marker::PhantomData;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use async_trait::async_trait;
 use futures::StreamExt;
 use futures::future::try_join_all;
 use salomo_llm::{
-    ChatCompletion, ChatModel, Choice, CompletionOptions, Delta, Message, ResponseFormat, Tool,
-    ToolCall, Usage,
+    ChatCompletion, ChatModel, Choice, CompletionOptions, Delta, Message, Messages, ResponseFormat,
+    Tool, ToolCall, Usage,
 };
 use serde_json::Value;
 use uuid::Uuid;
@@ -53,7 +53,7 @@ pub enum Error {
 #[derive(Debug)]
 pub struct Response<'m, T = String> {
     /// The messages produced during the run: assistant and tool messages.
-    pub messages: &'m [Message],
+    pub messages: &'m [Arc<Message>],
     /// The content of the final reply, parsed into the output type.
     pub output: T,
     /// The tokens used by all replies of the run together; `None` if the
@@ -88,9 +88,9 @@ pub type Result<T, E = Error> = std::result::Result<T, E>;
 /// An agent answering with `O`: plain text by default, see [`AgentBuilder::output`].
 pub struct Agent<C: Sync = (), O = String> {
     model: ChatModel,
-    system_prompt: Option<Message>,
+    system_prompt: Option<Arc<Message>>,
     toolsets: Vec<Box<dyn ToolSet<C>>>,
-    tools: Vec<Tool>,
+    tools: Arc<[Tool]>,
     routes: HashMap<String, usize>,
     middlewares: Vec<Box<dyn Middleware<C>>>,
     max_iterations: usize,
@@ -173,7 +173,7 @@ impl<C: Sync, O: Output> Agent<C, O> {
         }
 
         let changed = !std::ptr::eq(&*input, messages.as_slice());
-        let changed = changed.then(|| input.into_owned());
+        let changed = changed.then(|| input.into_owned().into());
 
         let run = RunMessages::new(messages, changed, self.system_prompt.clone());
         let events = Events(on_event.map(Mutex::new));
@@ -194,7 +194,7 @@ impl<C: Sync, O: Output> Agent<C, O> {
 
     async fn run(
         &self,
-        messages: &mut Vec<Message>,
+        messages: &mut Messages,
         ctx: &mut RunContext<'_, C>,
         events: &Events<'_>,
     ) -> Result<(O, Option<Usage>)> {
@@ -229,9 +229,9 @@ impl<C: Sync, O: Output> Agent<C, O> {
             events.emit(Event::Reply(&choice));
             let reply = choice.message;
             if let Some(messages) = &mut changed.messages {
-                messages.push(reply.clone().into());
+                messages.push(Message::from(reply.clone()));
             }
-            messages.push(reply.clone().into());
+            messages.push(Message::from(reply.clone()));
 
             let calls = reply.tool_calls.as_deref().unwrap_or_default();
             if calls.is_empty() {
@@ -246,8 +246,10 @@ impl<C: Sync, O: Output> Agent<C, O> {
             // The calls were made against the request as changed by the middlewares
             let conversation = changed.messages.as_deref().unwrap_or(messages);
             let tools = changed.tools.as_deref().unwrap_or(&self.tools);
-            let results = self.call_tools(calls, conversation, tools, ctx, events);
-            messages.extend(results.await?);
+            let results = self
+                .call_tools(calls, conversation, tools, ctx, events)
+                .await?;
+            messages.extend(results);
         }
 
         Err(Error::MaxIterations(self.max_iterations))
@@ -261,11 +263,11 @@ impl<C: Sync, O: Output> Agent<C, O> {
     async fn call_tools(
         &self,
         calls: &[ToolCall],
-        messages: &[Message],
+        messages: &[Arc<Message>],
         tools: &[Tool],
         ctx: &RunContext<'_, C>,
         events: &Events<'_>,
-    ) -> Result<Vec<Message>> {
+    ) -> Result<Vec<Arc<Message>>> {
         let endpoint = &AgentTools {
             agent: self,
             events,
@@ -278,7 +280,7 @@ impl<C: Sync, O: Output> Agent<C, O> {
             };
             let next = ToolNext::new(&self.middlewares, endpoint);
             let result = next.run(request, ctx).await?;
-            let message = Message::tool(&call.id, result.into_message());
+            let message = Arc::new(Message::tool(&call.id, result.into_message()));
             events.emit(Event::ToolResult(&message));
             Ok(message)
         });
@@ -338,8 +340,8 @@ impl Events<'_> {
 /// What the middlewares changed in the request that reached the model.
 #[derive(Default)]
 struct Changed {
-    messages: Option<Vec<Message>>,
-    tools: Option<Vec<Tool>>,
+    messages: Option<Messages>,
+    tools: Option<Arc<[Tool]>>,
 }
 
 struct ModelCall<'a, 'e> {
@@ -356,10 +358,10 @@ impl ModelEndpoint for ModelCall<'_, '_> {
     async fn call_model(&self, request: ModelRequest<'_>) -> Result<ChatCompletion> {
         // Only copy what is no longer the agent's own
         let same_messages = std::ptr::eq(request.messages, self.request.messages);
-        let same_tools = std::ptr::eq(request.tools, self.request.tools);
+        let same_tools = Arc::ptr_eq(request.tools, self.request.tools);
         let changed = Changed {
-            messages: (!same_messages).then(|| request.messages.to_vec()),
-            tools: (!same_tools).then(|| request.tools.to_vec()),
+            messages: (!same_messages).then(|| request.messages.to_vec().into()),
+            tools: (!same_tools).then(|| request.tools.clone()),
         };
         let last = self
             .changed
@@ -372,7 +374,7 @@ impl ModelEndpoint for ModelCall<'_, '_> {
 
         let options = CompletionOptions {
             settings: request.settings.clone(),
-            tools: request.tools.into(),
+            tools: request.tools.clone(),
             response_format: request.response_format.cloned(),
             logprobs: request.logprobs.then_some(true),
             ..Default::default()
@@ -380,7 +382,10 @@ impl ModelEndpoint for ModelCall<'_, '_> {
         if self.events.is_streaming() {
             self.stream(request.messages, options).await
         } else {
-            Ok(self.model.completion(request.messages, options).await?)
+            Ok(self
+                .model
+                .completion(request.messages.iter().cloned(), options)
+                .await?)
         }
     }
 }
@@ -389,10 +394,10 @@ impl ModelCall<'_, '_> {
     /// Streams a completion, reporting the deltas of its first choice.
     async fn stream(
         &self,
-        messages: &[Message],
-        options: CompletionOptions<'_>,
+        messages: &[Arc<Message>],
+        options: CompletionOptions,
     ) -> Result<ChatCompletion> {
-        let mut chunks = self.model.stream(messages, options).await?;
+        let mut chunks = self.model.stream(messages.iter().cloned(), options).await?;
         let mut completion: Option<ChatCompletion> = None;
         while let Some(chunk) = chunks.next().await {
             let chunk = chunk?;
@@ -416,7 +421,7 @@ impl ModelCall<'_, '_> {
 
 async fn collect_tools<C: Sync>(
     toolsets: &[Box<dyn ToolSet<C>>],
-) -> Result<(Vec<Tool>, HashMap<String, usize>)> {
+) -> Result<(Arc<[Tool]>, HashMap<String, usize>)> {
     let mut tools = Vec::new();
     let mut routes = HashMap::new();
     for (i, toolset) in toolsets.iter().enumerate() {
@@ -428,7 +433,7 @@ async fn collect_tools<C: Sync>(
             tools.push(tool);
         }
     }
-    Ok((tools, routes))
+    Ok((tools.into(), routes))
 }
 
 async fn close_all<C: Sync>(toolsets: &mut [Box<dyn ToolSet<C>>]) {
@@ -442,9 +447,9 @@ async fn close_all<C: Sync>(toolsets: &mut [Box<dyn ToolSet<C>>]) {
 /// Dropping it removes the prompt and, unless committed, restores the messages
 /// from before the run.
 struct RunMessages<'m> {
-    messages: &'m mut Vec<Message>,
+    messages: &'m mut Messages,
     /// Those from before the run, if replaced by changed ones.
-    original: Option<Vec<Message>>,
+    original: Option<Messages>,
     has_prompt: bool,
     /// Where the messages added by the run start, not counting the prompt.
     start: usize,
@@ -453,9 +458,9 @@ struct RunMessages<'m> {
 
 impl<'m> RunMessages<'m> {
     fn new(
-        messages: &'m mut Vec<Message>,
-        changed: Option<Vec<Message>>,
-        system_prompt: Option<Message>,
+        messages: &'m mut Messages,
+        changed: Option<Messages>,
+        system_prompt: Option<Arc<Message>>,
     ) -> Self {
         let original = changed.map(|changed| std::mem::replace(messages, changed));
         let start = messages.len();
@@ -470,7 +475,7 @@ impl<'m> RunMessages<'m> {
         }
     }
 
-    fn added(&self) -> &[Message] {
+    fn added(&self) -> &[Arc<Message>] {
         &self.messages[self.start + usize::from(self.has_prompt)..]
     }
 

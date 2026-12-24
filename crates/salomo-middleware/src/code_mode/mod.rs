@@ -341,7 +341,7 @@ impl<C: Sync> Middleware<C> for CodeMode {
 
         tools.push(self.code_tool(ctx, selected).tool.clone());
         let request = ModelRequest {
-            tools: &tools,
+            tools: &tools.into(),
             ..request
         };
         next.run(request, ctx).await

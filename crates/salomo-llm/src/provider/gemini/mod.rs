@@ -4,6 +4,7 @@
 mod wire;
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use async_trait::async_trait;
@@ -70,7 +71,7 @@ impl GeminiProvider {
 
     async fn post(
         &self,
-        request: &ChatCompletionRequest<'_>,
+        request: &ChatCompletionRequest,
         method: &str,
     ) -> Result<reqwest::Response> {
         let url = format!("{}/models/{}:{method}", self.base_url, request.model);
@@ -78,12 +79,12 @@ impl GeminiProvider {
         Ok(self.client.post(url).json(&body).send().await?)
     }
 
-    fn convert_request(&self, request: &ChatCompletionRequest<'_>) -> GenerateContentRequest {
+    fn convert_request(&self, request: &ChatCompletionRequest) -> GenerateContentRequest {
         let options = &request.options;
         let system: Vec<Part> = request
             .messages
             .iter()
-            .flat_map(|message| match message {
+            .flat_map(|message| match &**message {
                 Message::System { content } => content_parts(content),
                 _ => Vec::new(),
             })
@@ -153,7 +154,7 @@ impl GeminiProvider {
 
 #[async_trait]
 impl LlmProvider for GeminiProvider {
-    async fn completion(&self, request: &ChatCompletionRequest<'_>) -> Result<ChatCompletion> {
+    async fn completion(&self, request: &ChatCompletionRequest) -> Result<ChatCompletion> {
         let response = self.post(request, "generateContent").await?;
         let response = response::read(response).await?;
         let mut completion = ChatCompletion::default();
@@ -161,7 +162,7 @@ impl LlmProvider for GeminiProvider {
         Ok(completion)
     }
 
-    async fn stream(&self, request: &ChatCompletionRequest<'_>) -> Result<ChunkStream> {
+    async fn stream(&self, request: &ChatCompletionRequest) -> Result<ChunkStream> {
         let response = self.post(request, "streamGenerateContent?alt=sse").await?;
         let response = response::check(response).await?;
 
@@ -272,13 +273,13 @@ impl Converter {
     }
 }
 
-fn convert_messages(messages: &[Message]) -> Vec<Content> {
+fn convert_messages(messages: &[Arc<Message>]) -> Vec<Content> {
     let mut contents: Vec<Content> = Vec::new();
     // functionResponse requires the name of the function called
     let mut tool_names: HashMap<&str, &str> = HashMap::new();
 
     for message in messages {
-        let (role, parts) = match message {
+        let (role, parts) = match &**message {
             Message::System { .. } => continue,
             Message::User { content } => (wire::Role::User, content_parts(content)),
             Message::Assistant(message) => {
