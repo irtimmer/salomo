@@ -34,6 +34,9 @@ pub enum Error {
     InvalidApiKey,
     #[error(transparent)]
     Http(#[from] reqwest::Error),
+    /// The connection failed during a stream.
+    #[error(transparent)]
+    Stream(#[from] std::io::Error),
     #[error("invalid response: {0}")]
     Json(#[from] serde_json::Error),
     #[error("none of the proposers returned an answer")]
